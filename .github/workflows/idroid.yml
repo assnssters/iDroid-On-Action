@@ -1,15 +1,21 @@
 name: iDroid
-run-name: iDroid · ${{ inputs.minutes }} phút
+run-name: iDroid · ${{ inputs.minutes }} min · ${{ inputs.width }} px
 
 on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: Thời gian giữ tunnel sau khi khởi động (phút)
+        description: Session length after the tunnel responds (minutes)
         type: choice
         required: true
         default: '30'
         options: ['15', '30', '60', '120', '300']
+      width:
+        description: Maximum stream width in pixels (lower uses less bandwidth)
+        type: choice
+        required: true
+        default: '540'
+        options: ['400', '540', '720']
 
 permissions: {}
 
@@ -27,7 +33,7 @@ jobs:
     env:
       ORIGIN: http://127.0.0.1:8080
     steps:
-      - name: Chuẩn bị runner ARM64 và cloudflared
+      - name: Prepare the ARM64 runner, web viewer and cloudflared
         timeout-minutes: 10
         run: |
           uname -a
@@ -36,8 +42,8 @@ jobs:
           # Free unused SDKs only on this disposable GitHub-hosted VM.
           if (( $(df -B1 --output=avail / | tail -1) < 40000000000 )); then
             sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/.rustup \
-              /usr/local/lib/android /usr/share/dotnet /opt/ghc
-            df -h /
+              /usr/local/lib/android /usr/share/dotnet /opt/ghc &
+            cleanup_pid=$!
           fi
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o cloudflared \
@@ -46,23 +52,39 @@ jobs:
           chmod +x cloudflared
           ./cloudflared --version
 
-      - name: Chạy iDroid, chuẩn bị firmware và mở tunnel
+          # Reuse the upstream kernel and firmware tools. Only the viewer is replaced.
+          docker build --platform linux/arm64 --progress=plain -t remote-viewer:local - <<'DOCKERFILE'
+          FROM ghcr.io/tiann/idroid:latest
+          RUN apt-get update -qq && apt-get install -y --no-install-recommends python3-wsproto \
+            && rm -rf /var/lib/apt/lists/*
+          ADD --checksum=sha256:49421a2f4ca3929640bf7f5975d3e3d2e8b0ef1416a6c844a404f8b1681d40ff \
+            https://raw.githubusercontent.com/assnssters/iDroid/425c2ee95e5b3c848cafe2a2dd2b199cc6fe4aad/docker/web-panel.py \
+            /opt/idroid/docker/web-panel.py
+          RUN python3 -c 'from wsproto import WSConnection; from PIL import Image'
+          DOCKERFILE
+          if [[ -n "${cleanup_pid:-}" ]]; then wait "$cleanup_pid"; fi
+          df -h /
+
+      - name: Start iDroid, prepare firmware and open the tunnel
         id: start
         timeout-minutes: 45
+        env:
+          STREAM_WIDTH: ${{ inputs.width }}
         run: |
           docker run --rm -dit --name idroid \
             --platform linux/arm64 \
             --security-opt seccomp=unconfined \
+            -e IDROID_WEB_WIDTH="$STREAM_WIDTH" \
             -p 127.0.0.1:8080:8080 \
             -v idroid-data:/data \
-            ghcr.io/tiann/idroid:latest
+            remote-viewer:local
 
           docker logs -f idroid > >(sed -u 's/^/[iDroid] /') 2>&1 &
           logs_pid=$!
           trap 'kill "$logs_pid" 2>/dev/null || true' EXIT
           until curl -fs --max-time 3 "$ORIGIN/api/status"; do
             if ! kill -0 "$logs_pid" 2>/dev/null; then
-              echo '::error::iDroid đã dừng trước khi cổng 8080 sẵn sàng.'
+              echo '::error::iDroid stopped before the viewer was available on port 8080.'
               exit 1
             fi
             sleep 3
@@ -85,10 +107,10 @@ jobs:
             sleep 1
           done
           cat "$log"
-          echo '::error::Cloudflare chưa cấp URL cho tunnel.'
+          echo '::error::Cloudflare did not return a tunnel URL.'
           exit 1
 
-      - name: 'Log trực tiếp · ${{ steps.start.outputs.url }}'
+      - name: 'Live logs · ${{ steps.start.outputs.url }}'
         env:
           URL: ${{ steps.start.outputs.url }}
           SINCE: ${{ steps.start.outputs.since }}
@@ -103,17 +125,17 @@ jobs:
           curl -fsS --max-time 8 --retry 12 --retry-delay 4 --retry-all-errors \
             "$URL/api/status" | jq -e 'select(has("connected"))'
           echo "::notice title=iDroid::$URL"
-          echo "[Mở iDroid]($URL) · URL chỉ hoạt động trong phiên này ($MINUTES phút)." >> "$GITHUB_STEP_SUMMARY"
+          echo "[Open the viewer]($URL) · This link expires when the $MINUTES-minute session ends." >> "$GITHUB_STEP_SUMMARY"
 
           sleep "$((MINUTES * 60))" &
           timer=$!
           wait -n -p stopped "$logs_pid" "$tunnel_logs_pid" "$timer" || true
           if [[ "$stopped" != "$timer" ]]; then
-            echo '::error::iDroid hoặc cloudflared đã dừng sớm. Xem log phía trên.'
+            echo '::error::iDroid or cloudflared stopped early. Check the logs above.'
             exit 1
           fi
 
-      - name: Đóng tunnel và dừng iDroid
+      - name: Close the tunnel and stop iDroid
         if: always()
         timeout-minutes: 1
         run: |
