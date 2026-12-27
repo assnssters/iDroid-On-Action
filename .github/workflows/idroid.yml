@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: Session length after the tunnel responds (minutes)
+        description: Session length after the tunnel URL appears (minutes)
         type: choice
         required: true
         default: '30'
@@ -17,7 +17,8 @@ on:
         default: '540'
         options: ['400', '540', '720']
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: idroid
@@ -32,38 +33,44 @@ jobs:
         shell: bash
     env:
       ORIGIN: http://127.0.0.1:8080
+      IMAGE: ghcr.io/tiann/idroid@sha256:b22ff6e8a256a3b0d7b87e54c507d453ce752f3d5c6495d819dcd143993c125b
     steps:
-      - name: Prepare the ARM64 runner, web viewer and cloudflared
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare the ARM64 image, DNS bridge and viewer
         timeout-minutes: 10
         run: |
-          uname -a
-          free -h
-          df -h /
+          docker pull --platform linux/arm64 "$IMAGE" &
+          pull_pid=$!
           # Free unused SDKs only on this disposable GitHub-hosted VM.
           if (( $(df -B1 --output=avail / | tail -1) < 40000000000 )); then
             sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/.rustup \
               /usr/local/lib/android /usr/share/dotnet /opt/ghc &
             cleanup_pid=$!
           fi
+          # The upstream Actions artifact expires after one day. Use the bundled iOS binary.
+          tar -xzf vendor/idroid-dns-arm64e.tar.gz -C "$RUNNER_TEMP" --strip-components=1 \
+            idroid-dns-ios-arm64e/idroid-dns
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o cloudflared \
-            https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64
-          echo '4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared' | sha256sum -c -
+          curl -fsSL --retry 3 --parallel --fail-early \
+            -o cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 \
+            -o web-panel.py https://raw.githubusercontent.com/assnssters/iDroid/f324a6c55624ee5345542b83bcc23c44367cb536/docker/web-panel.py \
+            -o h11.deb https://deb.debian.org/debian/pool/main/p/python-h11/python3-h11_0.14.0-1.1~deb12u1_all.deb \
+            -o wsproto.deb https://deb.debian.org/debian/pool/main/p/python-wsproto/python3-wsproto_1.2.0-1_all.deb
+          sha256sum --quiet -c - <<'SUMS'
+          4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared
+          8cdc8a1b83b7a2c2753972521c2477edacd6a5548f7e097c4abf81d03159d7f2  web-panel.py
+          012dd72786502a88b44c66a9c6e4ad3b4fdc26ec045193f565aac60295a3ca95  h11.deb
+          406fa84febe56fef24d05722c965f39ebccca47bb9df7c55206e67f59b474a3f  wsproto.deb
+          SUMS
           chmod +x cloudflared
-          ./cloudflared --version
-
-          # Reuse the upstream kernel and firmware tools. Only the viewer is replaced.
-          docker build --platform linux/arm64 --progress=plain -t remote-viewer:local - <<'DOCKERFILE'
-          FROM ghcr.io/tiann/idroid:latest
-          RUN apt-get update -qq && apt-get install -y --no-install-recommends python3-wsproto \
-            && rm -rf /var/lib/apt/lists/*
-          ADD --checksum=sha256:8cdc8a1b83b7a2c2753972521c2477edacd6a5548f7e097c4abf81d03159d7f2 \
-            https://raw.githubusercontent.com/assnssters/iDroid/f324a6c55624ee5345542b83bcc23c44367cb536/docker/web-panel.py \
-            /opt/idroid/docker/web-panel.py
-          RUN python3 -c 'from wsproto import WSConnection; from PIL import Image'
-          DOCKERFILE
+          # Both Debian Bookworm packages are pure Python. Mount them alongside the viewer.
+          dpkg-deb -x h11.deb viewer-libs
+          dpkg-deb -x wsproto.deb viewer-libs
+          wait "$pull_pid"
           if [[ -n "${cleanup_pid:-}" ]]; then wait "$cleanup_pid"; fi
-          df -h /
 
       - name: Start iDroid, prepare firmware and open the tunnel
         id: start
@@ -75,20 +82,27 @@ jobs:
             --platform linux/arm64 \
             --security-opt seccomp=unconfined \
             -e IDROID_WEB_WIDTH="$STREAM_WIDTH" \
+            -e PYTHONPATH=/opt/idroid/viewer-libs \
             -p 127.0.0.1:8080:8080 \
             -v idroid-data:/data \
-            remote-viewer:local
+            -v "$RUNNER_TEMP/idroid-dns:/opt/idroid/guest/idroid-dns:ro" \
+            -v "$RUNNER_TEMP/web-panel.py:/opt/idroid/docker/web-panel.py:ro" \
+            -v "$RUNNER_TEMP/viewer-libs/usr/lib/python3/dist-packages:/opt/idroid/viewer-libs:ro" \
+            "$IMAGE"
 
-          docker logs -f idroid > >(sed -u 's/^/[iDroid] /') 2>&1 &
+          # Start the tunnel as soon as the viewer binds port 8080, during iOS boot.
+          exec {log_fd}< <(docker logs -f idroid 2>&1)
           logs_pid=$!
           trap 'kill "$logs_pid" 2>/dev/null || true' EXIT
-          until curl -fs --max-time 3 "$ORIGIN/api/status"; do
-            if ! kill -0 "$logs_pid" 2>/dev/null; then
+          while true; do
+            if ! IFS= read -r line <&"$log_fd"; then
               echo '::error::iDroid stopped before the viewer was available on port 8080.'
               exit 1
             fi
-            sleep 3
+            printf '[iDroid] %s\n' "$line"
+            if [[ "$line" == *'[web-panel] listening on '* ]]; then break; fi
           done
+          echo "since=$(date -u +%FT%T.%NZ)" >> "$GITHUB_OUTPUT"
 
           log="$RUNNER_TEMP/cloudflared.log"
           "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --protocol http2 --url "$ORIGIN" \
@@ -99,8 +113,6 @@ jobs:
             url=$(grep -m1 -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$log" || true)
             if [[ -n "$url" ]]; then
               echo "url=$url" >> "$GITHUB_OUTPUT"
-              # Replay any Docker output emitted between steps.
-              echo "since=$(date -u +%FT%T.%NZ)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             kill -0 "$pid" 2>/dev/null || break
@@ -122,8 +134,6 @@ jobs:
           tunnel_logs_pid=$!
           trap 'kill "$logs_pid" "$tunnel_logs_pid" 2>/dev/null || true' EXIT
 
-          curl -fsS --max-time 8 --retry 12 --retry-delay 4 --retry-all-errors \
-            "$URL/api/status" | jq -e 'select(has("connected"))'
           echo "::notice title=iDroid::$URL"
           echo "[Open the viewer]($URL) · This link expires when the $MINUTES-minute session ends." >> "$GITHUB_STEP_SUMMARY"
 
