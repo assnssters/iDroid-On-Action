@@ -1,0 +1,122 @@
+name: iDroid
+run-name: iDroid · ${{ inputs.minutes }} phút
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Thời gian giữ tunnel sau khi khởi động (phút)
+        type: choice
+        required: true
+        default: '30'
+        options: ['15', '30', '60', '120', '300']
+
+permissions: {}
+
+concurrency:
+  group: idroid
+  cancel-in-progress: false
+
+jobs:
+  idroid:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORIGIN: http://127.0.0.1:8080
+    steps:
+      - name: Chuẩn bị runner ARM64 và cloudflared
+        timeout-minutes: 10
+        run: |
+          uname -a
+          free -h
+          df -h /
+          # Free unused SDKs only on this disposable GitHub-hosted VM.
+          if (( $(df -B1 --output=avail / | tail -1) < 40000000000 )); then
+            sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/.rustup \
+              /usr/local/lib/android /usr/share/dotnet /opt/ghc
+            df -h /
+          fi
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o cloudflared \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64
+          echo '4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared' | sha256sum -c -
+          chmod +x cloudflared
+          ./cloudflared --version
+
+      - name: Chạy iDroid, chuẩn bị firmware và mở tunnel
+        id: start
+        timeout-minutes: 45
+        run: |
+          docker run --rm -dit --name idroid \
+            --platform linux/arm64 \
+            --security-opt seccomp=unconfined \
+            -p 127.0.0.1:8080:8080 \
+            -v idroid-data:/data \
+            ghcr.io/tiann/idroid:latest
+
+          docker logs -f idroid > >(sed -u 's/^/[iDroid] /') 2>&1 &
+          logs_pid=$!
+          trap 'kill "$logs_pid" 2>/dev/null || true' EXIT
+          until curl -fs --max-time 3 "$ORIGIN/api/status"; do
+            if ! kill -0 "$logs_pid" 2>/dev/null; then
+              echo '::error::iDroid đã dừng trước khi cổng 8080 sẵn sàng.'
+              exit 1
+            fi
+            sleep 3
+          done
+
+          log="$RUNNER_TEMP/cloudflared.log"
+          "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --protocol http2 --url "$ORIGIN" \
+            </dev/null >"$log" 2>&1 &
+          pid=$!
+          echo "TUNNEL_PID=$pid" >> "$GITHUB_ENV"
+          for _ in {1..60}; do
+            url=$(grep -m1 -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$log" || true)
+            if [[ -n "$url" ]]; then
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              # Replay any Docker output emitted between steps.
+              echo "since=$(date -u +%FT%T.%NZ)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$log"
+          echo '::error::Cloudflare chưa cấp URL cho tunnel.'
+          exit 1
+
+      - name: 'Log trực tiếp · ${{ steps.start.outputs.url }}'
+        env:
+          URL: ${{ steps.start.outputs.url }}
+          SINCE: ${{ steps.start.outputs.since }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          docker logs --since "$SINCE" -f idroid > >(sed -u 's/^/[iDroid] /') 2>&1 &
+          logs_pid=$!
+          tail --pid="$TUNNEL_PID" -n +1 -f "$RUNNER_TEMP/cloudflared.log" > >(sed -u 's/^/[cloudflared] /') &
+          tunnel_logs_pid=$!
+          trap 'kill "$logs_pid" "$tunnel_logs_pid" 2>/dev/null || true' EXIT
+
+          curl -fsS --max-time 8 --retry 12 --retry-delay 4 --retry-all-errors \
+            "$URL/api/status" | jq -e 'select(has("connected"))'
+          echo "::notice title=iDroid::$URL"
+          echo "[Mở iDroid]($URL) · URL chỉ hoạt động trong phiên này ($MINUTES phút)." >> "$GITHUB_STEP_SUMMARY"
+
+          sleep "$((MINUTES * 60))" &
+          timer=$!
+          wait -n -p stopped "$logs_pid" "$tunnel_logs_pid" "$timer" || true
+          if [[ "$stopped" != "$timer" ]]; then
+            echo '::error::iDroid hoặc cloudflared đã dừng sớm. Xem log phía trên.'
+            exit 1
+          fi
+
+      - name: Đóng tunnel và dừng iDroid
+        if: always()
+        timeout-minutes: 1
+        run: |
+          if [[ -n "${TUNNEL_PID:-}" ]]; then kill "$TUNNEL_PID" 2>/dev/null || true; fi
+          docker stop -t 5 idroid || true
+          df -h /
