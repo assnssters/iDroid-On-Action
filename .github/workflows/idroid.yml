@@ -69,11 +69,11 @@ jobs:
           tar -xzf vendor/idroid-dns-arm64e.tar.gz -C "$RUNNER_TEMP" --strip-components=1 \
             idroid-dns-ios-arm64e/idroid-dns
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 --parallel --fail-early \
-            -o cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 \
-            -o web-panel.py https://raw.githubusercontent.com/assnssters/iDroid/5d119b65deceaa1ad8027300cc36e359ae5788f8/docker/web-panel.py \
-            -o h11.deb https://deb.debian.org/debian/pool/main/p/python-h11/python3-h11_0.14.0-1.1~deb12u1_all.deb \
-            -o wsproto.deb https://deb.debian.org/debian/pool/main/p/python-wsproto/python3-wsproto_1.2.0-1_all.deb
+          bash "$GITHUB_WORKSPACE/scripts/download.sh" \
+            cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 \
+            web-panel.py https://raw.githubusercontent.com/assnssters/iDroid/5d119b65deceaa1ad8027300cc36e359ae5788f8/docker/web-panel.py \
+            h11.deb https://deb.debian.org/debian/pool/main/p/python-h11/python3-h11_0.14.0-1.1~deb12u1_all.deb \
+            wsproto.deb https://deb.debian.org/debian/pool/main/p/python-wsproto/python3-wsproto_1.2.0-1_all.deb
           sha256sum --quiet -c - <<'SUMS'
           4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared
           b06528e85189226ec72c7c27240bfc1846a801f7f43e95695bb513e31228551c  web-panel.py

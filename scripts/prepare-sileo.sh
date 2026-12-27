@@ -8,12 +8,12 @@ stage="$RUNNER_TEMP/sileo"
 mkdir -p "$stage/root/usr/libexec" "$stage/downloads"
 cd "$stage"
 src=https://raw.githubusercontent.com/tiann/iDroid/df9f5722b460d08635acc0d4458911d15738fd2f/app/src/dev/idroid/panel
-curl -fsSL --retry 3 --parallel --fail-early \
-  -o entrypoint.sh https://raw.githubusercontent.com/assnssters/iDroid/921bb16937a3f769f784fa3f731cc57bce65e129/docker/entrypoint.sh \
-  -o idroid.apk https://github.com/tiann/iDroid/releases/download/v0.12.0/iDroid-v0.12.0.apk \
-  -o SileoBootstrap.java "$src/SileoBootstrap.java" -o RealPath.java "$src/RealPath.java" \
-  -o downloads/bootstrap-iphoneos-arm64.tar.zst https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst \
-  -o downloads/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb https://github.com/Sileo/Sileo/releases/download/2.5.1/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb
+bash "$scripts/download.sh" \
+  entrypoint.sh https://raw.githubusercontent.com/assnssters/iDroid/921bb16937a3f769f784fa3f731cc57bce65e129/docker/entrypoint.sh \
+  idroid.apk https://github.com/tiann/iDroid/releases/download/v0.12.0/iDroid-v0.12.0.apk \
+  SileoBootstrap.java "$src/SileoBootstrap.java" RealPath.java "$src/RealPath.java" \
+  downloads/bootstrap-iphoneos-arm64.tar.zst https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst \
+  downloads/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb https://github.com/Sileo/Sileo/releases/download/2.5.1/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb
 sha256sum --quiet -c - <<'SUMS'
 4137c98a0e9038441c6c6078ce7294595c078212f9db82527def33231da00238  entrypoint.sh
 3990d036f47aebf5391faa9812a79b5ca5a536f70c7f93c8b4c9f528ff3fada8  idroid.apk
