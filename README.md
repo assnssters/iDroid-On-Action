@@ -13,7 +13,7 @@ Run [iDroid](https://github.com/tiann/iDroid#running-in-docker) on a temporary A
 
 ## Remote display and input
 
-The workflow adds a [pinned viewer](https://github.com/assnssters/iDroid/blob/61a49e0ba898e62bed8ea1d3f434f2481b75e562/docker/web-panel.py) and its WebSocket dependency to `ghcr.io/tiann/idroid:latest`. Docker checks the viewer's SHA-256 digest during the build. The upstream kernel, guest and firmware tools are unchanged.
+The workflow adds a [pinned viewer](https://github.com/assnssters/iDroid/blob/f324a6c55624ee5345542b83bcc23c44367cb536/docker/web-panel.py) and its WebSocket dependency to `ghcr.io/tiann/idroid:latest`. Docker checks the viewer's SHA-256 digest during the build. The upstream kernel, guest and firmware tools are unchanged.
 
 - **WebSocket** in the status line means touch events can travel in order without waiting for a reply after each event. The viewer sends the current screen with the page when available and skips outdated frames when the connection falls behind.
 - **MJPEG** means the browser fell back to a JPEG stream and HTTP controls. If gestures lag, check whether your network allows WebSocket connections, then reload the page.
