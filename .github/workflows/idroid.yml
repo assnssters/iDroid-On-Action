@@ -1,5 +1,5 @@
 name: iDroid
-run-name: iDroid · ${{ inputs.minutes }} min · ${{ inputs.width }} px
+run-name: iDroid · ${{ inputs.minutes }} min · ${{ inputs.width }} px${{ inputs.sileo && (inputs.tweaks && ' · Sileo + tweaks' || ' · Sileo') || '' }}
 
 on:
   workflow_dispatch:
@@ -16,6 +16,14 @@ on:
         required: true
         default: '540'
         options: ['400', '540', '720']
+      sileo:
+        description: Enable Sileo (rootless jailbreak inside iDroid)
+        type: boolean
+        default: false
+      tweaks:
+        description: Enable tweak loading (requires Sileo, an installed injector and tweaks)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,7 +41,10 @@ jobs:
         shell: bash
     env:
       ORIGIN: http://127.0.0.1:8080
-      IMAGE: ghcr.io/tiann/idroid@sha256:b22ff6e8a256a3b0d7b87e54c507d453ce752f3d5c6495d819dcd143993c125b
+      SILEO: ${{ inputs.sileo }}
+      TWEAKS: ${{ inputs.tweaks }}
+      # df9f572 has the Sileo bootstrap; newer releases replaced Sileo with Irisin.
+      IMAGE: ghcr.io/tiann/idroid@sha256:${{ inputs.sileo && '622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe' || 'b22ff6e8a256a3b0d7b87e54c507d453ce752f3d5c6495d819dcd143993c125b' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -42,8 +53,12 @@ jobs:
       - name: Prepare the ARM64 image, DNS bridge and viewer
         timeout-minutes: 10
         run: |
-          docker pull --platform linux/arm64 "$IMAGE" &
-          pull_pid=$!
+          if [[ "$SILEO" == true ]]; then
+            bash scripts/prepare-sileo.sh &
+          else
+            docker pull --platform linux/arm64 "$IMAGE" &
+          fi
+          prepare_pid=$!
           # Free unused SDKs only on this disposable GitHub-hosted VM.
           if (( $(df -B1 --output=avail / | tail -1) < 40000000000 )); then
             sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/.rustup \
@@ -69,7 +84,7 @@ jobs:
           # Both Debian Bookworm packages are pure Python. Mount them alongside the viewer.
           dpkg-deb -x h11.deb viewer-libs
           dpkg-deb -x wsproto.deb viewer-libs
-          wait "$pull_pid"
+          wait "$prepare_pid"
           if [[ -n "${cleanup_pid:-}" ]]; then wait "$cleanup_pid"; fi
 
       - name: Start iDroid, prepare firmware and open the tunnel
@@ -78,6 +93,19 @@ jobs:
         env:
           STREAM_WIDTH: ${{ inputs.width }}
         run: |
+          packages=()
+          if [[ "$SILEO" == true ]]; then
+            args=--sileo
+            if [[ "$TWEAKS" == true ]]; then args+=' --tweaks'; fi
+            packages=(
+              -e IDROID_ARGS="$args" -e IDROID_PACKAGE_ROOT=/opt/idroid/sileo
+              -v "$RUNNER_TEMP/sileo/root:/opt/idroid/sileo:ro"
+              -v "$RUNNER_TEMP/sileo/entrypoint.sh:/opt/idroid/docker/entrypoint.sh:ro"
+            )
+            echo "iDroid guest options: $args"
+          elif [[ "$TWEAKS" == true ]]; then
+            echo '::warning::Tweak loading requires Sileo. Both are off for this session.'
+          fi
           docker run --rm -dit --name idroid \
             --platform linux/arm64 \
             --security-opt seccomp=unconfined \
@@ -88,6 +116,7 @@ jobs:
             -v "$RUNNER_TEMP/idroid-dns:/opt/idroid/guest/idroid-dns:ro" \
             -v "$RUNNER_TEMP/web-panel.py:/opt/idroid/docker/web-panel.py:ro" \
             -v "$RUNNER_TEMP/viewer-libs/usr/lib/python3/dist-packages:/opt/idroid/viewer-libs:ro" \
+            "${packages[@]}" \
             "$IMAGE"
 
           # Start the tunnel as soon as the viewer binds port 8080, during iOS boot.
