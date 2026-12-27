@@ -57,8 +57,8 @@ jobs:
           FROM ghcr.io/tiann/idroid:latest
           RUN apt-get update -qq && apt-get install -y --no-install-recommends python3-wsproto \
             && rm -rf /var/lib/apt/lists/*
-          ADD --checksum=sha256:49421a2f4ca3929640bf7f5975d3e3d2e8b0ef1416a6c844a404f8b1681d40ff \
-            https://raw.githubusercontent.com/assnssters/iDroid/425c2ee95e5b3c848cafe2a2dd2b199cc6fe4aad/docker/web-panel.py \
+          ADD --checksum=sha256:03a47d5d477a363c5a13bc021af74c925f03a7f52981a7179c9368fc8dd2f70d \
+            https://raw.githubusercontent.com/assnssters/iDroid/61a49e0ba898e62bed8ea1d3f434f2481b75e562/docker/web-panel.py \
             /opt/idroid/docker/web-panel.py
           RUN python3 -c 'from wsproto import WSConnection; from PIL import Image'
           DOCKERFILE
