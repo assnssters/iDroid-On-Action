@@ -71,12 +71,12 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 --parallel --fail-early \
             -o cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 \
-            -o web-panel.py https://raw.githubusercontent.com/assnssters/iDroid/f324a6c55624ee5345542b83bcc23c44367cb536/docker/web-panel.py \
+            -o web-panel.py https://raw.githubusercontent.com/assnssters/iDroid/5d119b65deceaa1ad8027300cc36e359ae5788f8/docker/web-panel.py \
             -o h11.deb https://deb.debian.org/debian/pool/main/p/python-h11/python3-h11_0.14.0-1.1~deb12u1_all.deb \
             -o wsproto.deb https://deb.debian.org/debian/pool/main/p/python-wsproto/python3-wsproto_1.2.0-1_all.deb
           sha256sum --quiet -c - <<'SUMS'
           4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared
-          8cdc8a1b83b7a2c2753972521c2477edacd6a5548f7e097c4abf81d03159d7f2  web-panel.py
+          b06528e85189226ec72c7c27240bfc1846a801f7f43e95695bb513e31228551c  web-panel.py
           012dd72786502a88b44c66a9c6e4ad3b4fdc26ec045193f565aac60295a3ca95  h11.deb
           406fa84febe56fef24d05722c965f39ebccca47bb9df7c55206e67f59b474a3f  wsproto.deb
           SUMS
