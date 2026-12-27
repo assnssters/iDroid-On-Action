@@ -109,17 +109,18 @@ jobs:
             </dev/null >"$log" 2>&1 &
           pid=$!
           echo "TUNNEL_PID=$pid" >> "$GITHUB_ENV"
+          # Quick Tunnel hosts can include a zone, e.g. name.z1.trycloudflare.com.
+          tunnel_re='(https://([a-z0-9-]+\.)+trycloudflare\.com)([[:space:]|/]|$)'
           for _ in {1..60}; do
-            url=$(grep -m1 -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$log" || true)
-            if [[ -n "$url" ]]; then
-              echo "url=$url" >> "$GITHUB_OUTPUT"
+            if [[ -s "$log" && $(<"$log") =~ $tunnel_re ]]; then
+              echo "url=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             kill -0 "$pid" 2>/dev/null || break
             sleep 1
           done
           cat "$log"
-          echo '::error::Cloudflare did not return a tunnel URL.'
+          echo '::error::Could not read a Quick Tunnel URL from the cloudflared log.'
           exit 1
 
       - name: 'Live logs · ${{ steps.start.outputs.url }}'
