@@ -1,9 +1,15 @@
 name: iDroid
-run-name: iDroid · ${{ inputs.minutes }} min · ${{ inputs.width }} px${{ inputs.sileo && (inputs.tweaks && ' · Sileo + tweaks' || ' · Sileo') || '' }}
+run-name: iDroid · ${{ inputs.system }} · ${{ inputs.minutes }} min · ${{ inputs.width }} px${{ inputs.system == 'iOS' && inputs.sileo && (inputs.tweaks && ' · Sileo + tweaks' || ' · Sileo') || '' }}
 
 on:
   workflow_dispatch:
     inputs:
+      system:
+        description: Guest system (macOS, watchOS, tvOS and HomeView are experimental)
+        type: choice
+        required: true
+        default: iOS
+        options: [iOS, iPadOS, macOS, watchOS, tvOS, HomeView]
       minutes:
         description: Session length after the tunnel URL appears (minutes)
         type: choice
@@ -15,13 +21,13 @@ on:
         type: choice
         required: true
         default: '540'
-        options: ['400', '540', '720']
+        options: ['400', '540', '720', '1080', '1280']
       sileo:
-        description: Enable Sileo (rootless jailbreak inside iDroid)
+        description: Enable Sileo (iOS only)
         type: boolean
         default: false
       tweaks:
-        description: Enable tweak loading (requires Sileo, an installed injector and tweaks)
+        description: Enable tweak loading (iOS only, requires Sileo, an installed injector and tweaks)
         type: boolean
         default: false
 
@@ -41,51 +47,83 @@ jobs:
         shell: bash
     env:
       ORIGIN: http://127.0.0.1:8080
-      SILEO: ${{ inputs.sileo }}
+      SYSTEM: ${{ inputs.system }}
+      IDROID_REF: 50773a473232d2ea095f3b82d96a858b18a6b03f
+      SILEO: ${{ inputs.system == 'iOS' && inputs.sileo }}
       TWEAKS: ${{ inputs.tweaks }}
       # df9f572 has the Sileo bootstrap; newer releases replaced Sileo with Irisin.
-      IMAGE: ghcr.io/tiann/idroid@sha256:${{ inputs.sileo && '622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe' || 'b22ff6e8a256a3b0d7b87e54c507d453ce752f3d5c6495d819dcd143993c125b' }}
+      IMAGE: ghcr.io/tiann/idroid@sha256:${{ inputs.system == 'iOS' && inputs.sileo && '622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe' || 'b22ff6e8a256a3b0d7b87e54c507d453ce752f3d5c6495d819dcd143993c125b' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Prepare the ARM64 image, DNS bridge and viewer
+      - name: Prepare the ARM64 image, guest and viewer
         timeout-minutes: 10
+        env:
+          REQUESTED_SILEO: ${{ inputs.sileo }}
         run: |
-          if [[ "$SILEO" == true ]]; then
-            bash scripts/prepare-sileo.sh &
-          else
-            docker pull --platform linux/arm64 "$IMAGE" &
+          case "$SYSTEM" in
+            iOS)      device=iPhone14,7;        dns=idroid-dns;     space=50000000000 ;;
+            iPadOS)   device=iPad14,1;          dns=idroid-dns;     space=50000000000 ;;
+            macOS)    device=MacBookAir10,1;    dns=idroid-dns-mac; space=65000000000 ;;
+            watchOS)  device=Watch7,1;          dns='';             space=24000000000 ;;
+            tvOS)     device=AppleTV14,1;       dns=idroid-dns;     space=26000000000 ;;
+            HomeView) device=HomeAccessory17,1; dns=idroid-dns;     space=29000000000 ;;
+            *) echo '::error::Unsupported guest system.'; exit 1 ;;
+          esac
+          echo "Guest: $SYSTEM ($device)"
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          if [[ "$SYSTEM" != iOS && ( "$REQUESTED_SILEO" == true || "$TWEAKS" == true ) ]]; then
+            echo "::warning::Sileo and tweaks are iOS-only. Starting a standard $SYSTEM session."
+          elif [[ "$SILEO" != true && "$TWEAKS" == true ]]; then
+            echo '::warning::Tweak loading requires Sileo. Both are off for this session.'
           fi
-          prepare_pid=$!
+          pids=()
+          # The Sileo bootstrap pulls its image when running fwprep offline.
+          if [[ "$SILEO" != true ]]; then
+            docker pull --platform linux/arm64 "$IMAGE" &
+            pids+=("$!")
+          fi
+          if [[ "$SYSTEM" == iOS ]]; then
+            bash scripts/prepare-ios.sh &
+            pids+=("$!")
+          elif [[ "$SYSTEM" != iPadOS ]]; then
+            bash scripts/prepare-graphics.sh &
+            pids+=("$!")
+          fi
           # Free unused SDKs only on this disposable GitHub-hosted VM.
-          if (( $(df -B1 --output=avail / | tail -1) < 40000000000 )); then
+          if (( $(df -B1 --output=avail / | tail -1) < space )); then
             sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/.rustup \
               /usr/local/lib/android /usr/share/dotnet /opt/ghc &
-            cleanup_pid=$!
+            pids+=("$!")
           fi
-          # The upstream Actions artifact expires after one day. Use the bundled iOS binary.
-          tar -xzf vendor/idroid-dns-arm64e.tar.gz -C "$RUNNER_TEMP" --strip-components=1 \
-            idroid-dns-ios-arm64e/idroid-dns
+          # Use the matching prebuilt bridge. watchOS has no iDroid guest daemons.
+          if [[ -n "$dns" ]]; then
+            echo '3c5b2124872b87c778aa2911151bff8a4623f4646a2878622f07e84298637992  vendor/idroid-dns-arm64e.tar.gz' | sha256sum --quiet -c -
+            tar -xOzf vendor/idroid-dns-arm64e.tar.gz "idroid-dns-arm64e/$dns" > "$RUNNER_TEMP/idroid-dns"
+          fi
+          src="https://raw.githubusercontent.com/assnssters/iDroid/$IDROID_REF/docker"
           cd "$RUNNER_TEMP"
           bash "$GITHUB_WORKSPACE/scripts/download.sh" \
+            fetch-firmware.py "$src/fetch-firmware.py" \
             cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 \
-            web-panel.py https://raw.githubusercontent.com/assnssters/iDroid/5d119b65deceaa1ad8027300cc36e359ae5788f8/docker/web-panel.py \
+            web-panel.py "$src/web-panel.py" entrypoint.sh "$src/entrypoint.sh" \
             h11.deb https://deb.debian.org/debian/pool/main/p/python-h11/python3-h11_0.14.0-1.1~deb12u1_all.deb \
             wsproto.deb https://deb.debian.org/debian/pool/main/p/python-wsproto/python3-wsproto_1.2.0-1_all.deb
           sha256sum --quiet -c - <<'SUMS'
           4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared
-          b06528e85189226ec72c7c27240bfc1846a801f7f43e95695bb513e31228551c  web-panel.py
+          a6c236c401a5a841d482b80350f2cd046978ea903cb0979aac2fb7174cf4373d  web-panel.py
+          b25761b54b25bb0915982da81c8c9d002bd55a7f2bb9e1cc72c0ee8cfc1d645c  entrypoint.sh
+          53a9217f182d5213d7a0e7162b5ea940cc36e17c4ccbe6aaa19a819eba37590c  fetch-firmware.py
           012dd72786502a88b44c66a9c6e4ad3b4fdc26ec045193f565aac60295a3ca95  h11.deb
           406fa84febe56fef24d05722c965f39ebccca47bb9df7c55206e67f59b474a3f  wsproto.deb
           SUMS
-          chmod +x cloudflared
+          chmod +x cloudflared entrypoint.sh
           # Both Debian Bookworm packages are pure Python. Mount them alongside the viewer.
           dpkg-deb -x h11.deb viewer-libs
           dpkg-deb -x wsproto.deb viewer-libs
-          wait "$prepare_pid"
-          if [[ -n "${cleanup_pid:-}" ]]; then wait "$cleanup_pid"; fi
+          for pid in "${pids[@]}"; do wait "$pid"; done
 
       - name: Start iDroid, prepare firmware and open the tunnel
         id: start
@@ -93,33 +131,66 @@ jobs:
         env:
           STREAM_WIDTH: ${{ inputs.width }}
         run: |
-          packages=()
-          if [[ "$SILEO" == true ]]; then
-            args=--sileo
-            if [[ "$TWEAKS" == true ]]; then args+=' --tweaks'; fi
-            packages=(
-              -e IDROID_ARGS="$args" -e IDROID_PACKAGE_ROOT=/opt/idroid/sileo
-              -v "$RUNNER_TEMP/sileo/root:/opt/idroid/sileo:ro"
-              -v "$RUNNER_TEMP/sileo/entrypoint.sh:/opt/idroid/docker/entrypoint.sh:ro"
+          guest=()
+          if [[ "$SYSTEM" != watchOS ]]; then
+            guest+=(-v "$RUNNER_TEMP/idroid-dns:/opt/idroid/guest/idroid-dns:ro")
+          fi
+          cpu_args='--system-env CA_DISABLE_ASYNCHRONOUS=1'
+          if [[ "$SYSTEM" == iOS ]]; then
+            guest+=(
+              -v "$RUNNER_TEMP/ios/Install.app:/opt/idroid/guest/Install.app:ro"
+              -v "$RUNNER_TEMP/ios/guest-share.py:/opt/idroid/docker/guest-share.py:ro"
+              -v "$RUNNER_TEMP/ios/ipa-preflight.py:/opt/idroid/docker/ipa-preflight.py:ro"
             )
-            echo "iDroid guest options: $args"
-          elif [[ "$TWEAKS" == true ]]; then
-            echo '::warning::Tweak loading requires Sileo. Both are off for this session.'
+            if [[ "$SILEO" == true ]]; then
+              args=--sileo
+              if [[ "$TWEAKS" == true ]]; then args+=' --tweaks'; fi
+              guest+=(
+                -e IDROID_ARGS="$cpu_args $args" -e IDROID_PACKAGE_ROOT=/opt/idroid/sileo
+                -v "$RUNNER_TEMP/sileo/root:/opt/idroid/sileo:ro"
+              )
+              echo "iDroid guest options: $args"
+            else
+              guest+=(-e IDROID_ARGS="$cpu_args" -v "$RUNNER_TEMP/ios/idroid-installd:/opt/idroid/guest/idroid-installd:ro")
+            fi
+          elif [[ "$SYSTEM" == iPadOS ]]; then
+            guest+=(-e IDROID_ARGS="$cpu_args")
+          else
+            # The Metal driver talks to the headless Linux host over a Unix socket.
+            kill -0 "$GPU_PID"
+            args=(--gpu /run/idroid/device --gpu-not cameracaptured --system-env RB_DISABLE_GPU=1
+              --system-env CA_DISABLE_COMPUTE_BLUR=1 --system-env CA_DISABLE_BACKDROP_COMPUTE=1
+              --system-env CA_DISABLE_COMPUTE_COPY_BASE_MIP=1 --system-env CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1)
+            if [[ "$SYSTEM" == macOS ]]; then
+              panel=1280x800@144
+              echo "$panel" > "$RUNNER_TEMP/mac-panel"
+              guest+=(-v "$RUNNER_TEMP/mac-panel:/data/mac-panel:ro")
+              args+=(--panel "$panel" --touch-rotate 0)
+            else
+              args+=(--system-env CA_DISABLE_PRECOMPILED_PIPELINES=1 --system-env CA_DISABLE_COMPRESSED_CG_IMAGES=1)
+            fi
+            guest+=(
+              -v "$RUNNER_TEMP/graphics/socket:/run/idroid:ro"
+              -v "$RUNNER_TEMP/graphics/reims-graphics.bundle:/opt/idroid/guest/reims-graphics.bundle:ro"
+              -e IDROID_ARGS="${args[*]}" -e IDROID_REFRESH=30
+            )
           fi
           docker run --rm -dit --name idroid \
             --platform linux/arm64 \
             --security-opt seccomp=unconfined \
+            -e IDROID_DEVICE="$DEVICE" \
             -e IDROID_WEB_WIDTH="$STREAM_WIDTH" \
             -e PYTHONPATH=/opt/idroid/viewer-libs \
             -p 127.0.0.1:8080:8080 \
             -v idroid-data:/data \
-            -v "$RUNNER_TEMP/idroid-dns:/opt/idroid/guest/idroid-dns:ro" \
+            -v "$RUNNER_TEMP/entrypoint.sh:/opt/idroid/docker/entrypoint.sh:ro" \
+            -v "$RUNNER_TEMP/fetch-firmware.py:/opt/idroid/docker/fetch-firmware.py:ro" \
             -v "$RUNNER_TEMP/web-panel.py:/opt/idroid/docker/web-panel.py:ro" \
             -v "$RUNNER_TEMP/viewer-libs/usr/lib/python3/dist-packages:/opt/idroid/viewer-libs:ro" \
-            "${packages[@]}" \
+            "${guest[@]}" \
             "$IMAGE"
 
-          # Start the tunnel as soon as the viewer binds port 8080, during iOS boot.
+          # Start the tunnel as soon as the viewer binds port 8080, during guest boot.
           exec {log_fd}< <(docker logs -f idroid 2>&1)
           logs_pid=$!
           trap 'kill "$logs_pid" 2>/dev/null || true' EXIT
@@ -162,16 +233,21 @@ jobs:
           logs_pid=$!
           tail --pid="$TUNNEL_PID" -n +1 -f "$RUNNER_TEMP/cloudflared.log" > >(sed -u 's/^/[cloudflared] /') &
           tunnel_logs_pid=$!
-          trap 'kill "$logs_pid" "$tunnel_logs_pid" 2>/dev/null || true' EXIT
+          streams=("$logs_pid" "$tunnel_logs_pid")
+          if [[ -n "${GPU_PID:-}" ]]; then
+            tail --pid="$GPU_PID" -n 10 -f "$RUNNER_TEMP/graphics/gpu.log" > >(sed -u 's/^/[graphics] /') &
+            streams+=("$!")
+          fi
+          trap 'kill "${streams[@]}" 2>/dev/null || true' EXIT
 
           echo "::notice title=iDroid::$URL"
           echo "[Open the viewer]($URL) · This link expires when the $MINUTES-minute session ends." >> "$GITHUB_STEP_SUMMARY"
 
           sleep "$((MINUTES * 60))" &
           timer=$!
-          wait -n -p stopped "$logs_pid" "$tunnel_logs_pid" "$timer" || true
-          if [[ "$stopped" != "$timer" ]]; then
-            echo '::error::iDroid or cloudflared stopped early. Check the logs above.'
+          wait -n -p stopped "${streams[@]}" "$timer" || true
+          if [[ "${stopped:-}" != "$timer" ]]; then
+            echo '::error::A session service stopped early. Check the logs above.'
             exit 1
           fi
 
@@ -181,4 +257,5 @@ jobs:
         run: |
           if [[ -n "${TUNNEL_PID:-}" ]]; then kill "$TUNNEL_PID" 2>/dev/null || true; fi
           docker stop -t 5 idroid || true
+          if [[ -n "${GPU_PID:-}" ]]; then kill "$GPU_PID" 2>/dev/null || true; fi
           df -h /

@@ -1,27 +1,50 @@
 # iDroid-On-Action
 
-Run [iDroid](https://github.com/tiann/iDroid#running-in-docker) on a temporary ARM64 GitHub Actions runner. A Cloudflare Quick Tunnel forwards HTTPS and WebSocket traffic to the Docker web viewer on `127.0.0.1:8080`.
+Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://github.com/assnssters/iDroid/tree/docker/mobile-controls/docker) on a temporary ARM64 GitHub Actions runner. A Cloudflare Quick Tunnel forwards HTTPS and WebSocket traffic to the Docker web viewer on `127.0.0.1:8080`.
 
-> **Access:** Anyone with the tunnel URL can view and control the iPhone. On a public repository, the Actions page and logs expose the URL. Use a private repository for private sessions and avoid entering sensitive information.
+> **Access:** Anyone with the tunnel URL can view and control the guest. On a public repository, the Actions page and logs expose the URL. Use a private repository for private sessions and avoid entering sensitive information.
 
 ## Start a session
 
-1. Open [Actions → iDroid](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml) and choose **Run workflow** on `main`. Select the session length (default: 30 minutes) and maximum stream width (default: 540 pixels). Leave both checkboxes off for an ordinary session, or choose the [Sileo options](#sileo-and-tweaks) below.
-2. Open the **idroid** job. The startup step shows the firmware download and installation logs. A fresh runner downloads about 11 GB from Apple and prepares the filesystem before the viewer starts. This can take several minutes.
-3. Follow the `https://….trycloudflare.com` link in **Live logs**. The timer starts when Cloudflare provides the URL. It may take a few seconds for the link to open. The first frame may show the boot logo while iOS finishes setting up.
-4. The job streams `[iDroid]` and `[cloudflared]` logs in the background. Closing the GitHub tab leaves the job running. Use **Cancel workflow** to end it early.
+1. Open [Actions → iDroid](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml) and choose **Run workflow** on `main`. Pick a **Guest system** (default: iOS), session length (default: 30 minutes) and maximum stream width (default: 540 pixels). The optional [Sileo and tweak settings](#sileo-and-tweaks) apply only to iOS.
+2. Open the **idroid** job to follow firmware download and installation. A fresh runner downloads 5–14 GB from Apple, depending on the selected system. This can take several minutes.
+3. Follow the `https://….trycloudflare.com` link in **Live logs**. The timer starts when Cloudflare provides the URL. The viewer can open while the guest is still starting. In ARM64 tests, iPadOS and macOS took about 40 seconds to send their first frame after the viewer started. The first frame may show the boot logo.
+4. The job streams `[iDroid]`, `[cloudflared]` and, where applicable, `[graphics]` logs. Closing the GitHub tab leaves the job running. Use **Cancel workflow** to end it early.
+
+## Systems and controls
+
+| Guest | Device | Getting started |
+| --- | --- | --- |
+| **iOS 27.2.1** | iPhone 14 | Touch, Home, Power, volume and Control Center. The [iDroid app](#idroid-app-on-ios) is installed automatically. |
+| **iPadOS 27.2.1** | iPad mini (6th generation) | The same touch controls with a tablet display. |
+| **macOS 27.2.1** | MacBook Air (M1) | User `darwin`, password `darwin`. Click the screen to focus it. Use the mouse, scroll wheel and US keyboard or tap **Keyboard** on mobile. Choose 1280 px for the 1280 × 800 desktop. |
+| **watchOS 27.2** | Apple Watch Series 9 | Press **Crown** to wake the watch or open the app grid. Tap an icon to open it. Use **Up**, **Down** or the scroll wheel to turn the Crown. **Side** can put the display to sleep. |
+| **tvOS 27.3** | Apple TV 4K | Swipe on the screen like a remote touchpad and tap to select. Use the remote buttons or focus the display and press arrows, Enter or Escape. |
+| **HomeView 27.3** | Apple HomeView | From the clock, swipe up from the bottom edge or tap **Home** once. The app grid can take about 15 seconds to appear. Swipe up inside it to scroll. After inactivity, the clock returns. |
+
+macOS, watchOS, tvOS and HomeView are experimental. The runner uses Mesa Lavapipe to run Vulkan on the CPU. Rendering can be slow, especially on the Mac desktop and the 4K Apple TV display. The standalone watch starts at the watch face without iPhone pairing. Timers may wait for a phone restore.
+
+## iDroid app on iOS
+
+From the Home Screen with widgets, swipe left once. Look for **iDroid** (a green robot on white) on the second page, with or without Sileo. While iOS finishes loading icons, you can tap the gray square labeled **iDroid**.
+
+**File selection is currently limited.** In ARM64 tests, **Choose a file** displayed a blank sheet. Swipe down from the top of the sheet to dismiss it. **Files → Share** listed iDroid, but tapping it did not open the installation prompt. Only a test IPA submitted directly to the installer queue completed installation.
+
+The workflow [extracts the signed app and installer](scripts/prepare-ios.sh) from the official [v0.12.0 APK](https://github.com/tiann/iDroid/releases/tag/v0.12.0). A [Docker worker](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/guest-share.py) handles confirmed `.ipa` and `.tipa` requests and the guest installer reports the result. Use only trusted, unencrypted arm64 builds. Each archive must contain one application and fit within the available space (4 GiB maximum unpacked). The browser has no direct upload facility, and the Android folder and clipboard options require an Android host.
 
 ## Startup and Internet access
 
-Each session boots iOS once. By default the runner pulls the [tested ARM64 image](https://github.com/tiann/iDroid/commit/ebe84c3238fdfadeff7a15046a05d16907e0330a) by digest while downloading the viewer, its Python dependencies and cloudflared. There is no Xcode job, Docker image build or guest network test. The tunnel opens as soon as the viewer starts listening.
+Each session boots one guest once. The runner pulls the [standard ARM64 image](https://github.com/tiann/iDroid/commit/ebe84c3238fdfadeff7a15046a05d16907e0330a) by digest or uses the Sileo build below. It prepares the viewer, Python dependencies, cloudflared and guest components in parallel. No Xcode job, Docker image build or guest network test runs at startup. The tunnel opens as soon as the viewer starts listening.
 
-The Docker entrypoint installs the prebuilt iOS `idroid-dns` bridge from a read-only mount at `/opt/idroid/guest/idroid-dns`. This lets iOS resolve domain names over the container's connection. A cellular signal or Wi-Fi icon is not required.
+The [firmware downloader](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/fetch-firmware.py) requests only the required IPSW members using explicit byte ranges. This avoids HTTP 501 on Apple CDN nodes that reject suffix ranges. Apple TV uses the complete OTA archive. If a large transfer stays below 2 MiB/s for three consecutive progress reports, the downloader can reconnect and resume from the last byte written, up to twice per file. The image's `fwprep` installs the selected firmware.
 
-[`vendor/idroid-dns-arm64e.tar.gz`](vendor/idroid-dns-arm64e.tar.gz) contains the unmodified `guest-dns/idroid-dns` from [tiann/iDroid's Xcode 27.2 build](https://github.com/tiann/iDroid/actions/runs/52141004004), the [corresponding source](https://github.com/tiann/iDroid/tree/e3aeb396eed1347de1facd94cec3c09043c2ce0e/guest/dns), entitlements, build script, checksums and GPL-3.0-or-later license. Keeping the bundle here lets sessions start after the original CI artifact expires. The iOS binary's SHA-256 is `04eb8a60fba68eb0ba5088e6475b07a81383cd5e16819e826efac730f00e8c62`.
+The entrypoint stages a prebuilt DNS bridge before boot: `idroid-dns` on iOS and iPadOS, `idroid-dns-mac` on macOS and the iOS bridge adapted by `fwprep tv-binary` on tvOS and HomeView. The bridge uses the container's connection, independently of Wi-Fi and cellular icons. watchOS has no iDroid DNS daemon.
+
+See [prebuilt components](vendor/README.md) for sources, checksums, licenses and build instructions. Firmware and session data stay on the disposable runner.
 
 ## Sileo and tweaks
 
-The two checkboxes apply to the iDroid guest for this run only. Both default to off.
+Both checkboxes default to off. Selecting either on a system other than iOS produces a warning and starts that system with both options off.
 
 | Enable Sileo | Enable tweak loading | Result |
 | --- | --- | --- |
@@ -32,17 +55,21 @@ The two checkboxes apply to the iDroid guest for this run only. Both default to 
 
 After iOS finishes starting, swipe left on the Home Screen to find **Sileo**. Tweak loading requires a compatible rootless injector and tweaks installed in the guest. The workflow does not install either automatically. Use only trusted packages: they can change guest data or cause crashes. Relaunch affected apps after installing a tweak. Packages that require a full reboot cannot carry over to another run because the runner and its storage are temporary.
 
-Sileo sessions use an [earlier official ARM64 build](https://github.com/tiann/iDroid/commit/df9f5722b460d08635acc0d4458911d15738fd2f) that supports `--sileo`. [Preparation](scripts/prepare-sileo.sh) uses iDroid's `fwprep sileo`, Java bootstrap and guest helpers from its [v0.12.0 APK](https://github.com/tiann/iDroid/releases/tag/v0.12.0). It downloads Procursus and Sileo directly from their projects and verifies the inputs before installation. A [pinned entrypoint](https://github.com/assnssters/iDroid/blob/921bb16937a3f769f784fa3f731cc57bce65e129/docker/entrypoint.sh) copies the prepared files after firmware extraction and refreshes launch jobs before iOS starts.
+Sileo sessions use an [earlier official ARM64 build](https://github.com/tiann/iDroid/commit/df9f5722b460d08635acc0d4458911d15738fd2f) that supports `--sileo`. [Preparation](scripts/prepare-sileo.sh) uses iDroid's `fwprep sileo`, Java bootstrap and the same v0.12.0 APK as the iDroid app. It downloads Procursus and Sileo directly from their projects and verifies the inputs before installation. The [entrypoint](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/entrypoint.sh) copies the prepared files after firmware extraction and refreshes launch jobs before iOS starts.
 
 ## Remote display and input
 
-The workflow mounts the [pinned viewer](https://github.com/assnssters/iDroid/blob/5d119b65deceaa1ad8027300cc36e359ae5788f8/docker/web-panel.py) and its WebSocket dependencies read-only. It verifies the downloaded files against pinned SHA-256 digests. The upstream kernel and firmware tools are unchanged.
+The workflow mounts the [pinned viewer](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/web-panel.py) and its WebSocket dependencies read-only after verifying SHA-256 digests. It uses the upstream `ikernel` and `fwprep` binaries.
 
-- Use up to **five fingers** on the display. A long press goes to iOS; the browser's image menu is suppressed.
+- Use up to **five fingers** on iOS and iPadOS. Long presses reach the guest; the browser's image menu is suppressed.
 - **Fullscreen** hides the bottom controls. On browsers without native fullscreen, the display expands within the tab. Select **Exit fullscreen** to restore the controls.
-- **FPS** counts decoded WebSocket frames per second. A still screen can show 0 because the panel sends changes only. **ms** measures the round trip between the browser and the viewer, excluding iOS processing and rendering time. With MJPEG, the readout uses the panel frame count and the duration of a status request.
+- **FPS** counts decoded WebSocket frames per second. A still screen can show 0 because the panel sends changes only. **ms** measures the round trip between the browser and the viewer, excluding guest processing and rendering time. With MJPEG, the readout uses the panel frame count and the duration of a status request.
 - **WebSocket** in the status line means touch events can travel in order without waiting for a reply after each event. The viewer sends the current screen with the page when available and skips outdated frames when the connection falls behind.
 - **MJPEG** means the browser fell back to a JPEG stream and HTTP controls. If gestures lag, check whether your network allows WebSocket connections, then reload the page.
-- Choose **400 px** for limited bandwidth, **540 px** for everyday remote use or **720 px** for sharper text. This setting changes the transmitted image width. The guest keeps its original display resolution.
+- Choose **400 px** for limited bandwidth, **540 px** for everyday remote use or **720**, **1080** or **1280 px** for sharper text. This caps the transmitted image width. The guest keeps its original display resolution.
 
 The workflow runs manually, one session at a time. The entire job counts toward your Actions usage. Each job has its own Docker volume (`idroid-data:/data`); the runner, volume and URL expire together when the job ends.
+
+## Offline checks
+
+On Linux with Bash, Python 3 and PyYAML, run `python3 -B -m unittest discover -s tests`. The tests verify the workflow defaults, both archive checksums and Docker arguments for every system and package setting. They use a Docker stub and download no firmware.
