@@ -13,7 +13,9 @@ The [workflow](../.github/workflows/idroid.yml) and [graphics setup](../scripts/
 
 ## Linux ARM64 graphics service
 
-[`linux-arm64.tar.gz`](linux-arm64.tar.gz) provides the headless Vulkan service for macOS, watchOS, tvOS and HomeView. The service runs on the Ubuntu ARM64 host. Docker connects to its Unix socket, and the viewer receives frames through the panel link. The workflow installs Mesa from Ubuntu when needed. It gets the guest Metal bundles from the verified [iDroid v0.13.0 release](https://github.com/tiann/iDroid/releases/tag/v0.13.0).
+[`linux-arm64.tar.gz`](linux-arm64.tar.gz) provides the headless Vulkan service for all six guests. It is optional on iOS and iPadOS and required on the other systems. The service runs on the Ubuntu ARM64 host. Docker connects to its Unix socket, and the viewer receives frames through the panel link. The workflow installs Mesa from Ubuntu when needed.
+
+The [graphics script](../scripts/prepare-graphics.sh) extracts one Metal driver from the verified [iDroid v0.13.0 APK](https://github.com/tiann/iDroid/releases/tag/v0.13.0): `assets/gpu` for iOS and iPadOS, `assets/gpu-mac` for macOS or `assets/gpu-watch` for watchOS, tvOS and HomeView. For tvOS and HomeView, `fwprep tv-graphics` adapts the Watch driver before boot.
 
 | File | SHA-256 |
 | --- | --- |

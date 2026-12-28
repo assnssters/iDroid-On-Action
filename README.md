@@ -1,15 +1,27 @@
 # iDroid-On-Action
 
-Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://github.com/assnssters/iDroid/tree/docker/mobile-controls/docker) on a temporary ARM64 GitHub Actions runner. A Cloudflare Quick Tunnel forwards HTTPS and WebSocket traffic to the Docker web viewer on `127.0.0.1:8080`.
+Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://github.com/assnssters/iDroid/tree/docker/mobile-controls/docker) on a temporary ARM64 GitHub Actions runner. Cloudflare Quick Tunnel, localhost.run and Pinggy forward HTTPS and WebSocket traffic to the same Docker web viewer on `127.0.0.1:8080`, without accounts or login tokens.
 
 > **Access:** Anyone with the tunnel URL can view and control the guest. On a public repository, the Actions page and logs expose the URL. Use a private repository for private sessions and avoid entering sensitive information.
 
 ## Start a session
 
-1. Open [Actions → iDroid](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml) and choose **Run workflow** on `main`. Pick a **Guest system** (default: iOS), session length (default: 30 minutes) and maximum stream width (default: 540 pixels). The optional [Sileo and tweak settings](#sileo-and-tweaks) apply only to iOS.
+1. Open [Actions → iDroid](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml) and choose **Run workflow** on `main`. Pick a **Guest system** (default: iOS), session length (default: 30 minutes) and maximum stream width (default: 540 pixels). On iOS and iPadOS, check [Enable vGPU](#vgpu) to try Metal rendering. [Sileo and tweak settings](#sileo-and-tweaks) apply only to iOS.
 2. Open the **idroid** job to follow firmware download and installation. A fresh runner downloads 5–14 GB from Apple, depending on the selected system. This can take several minutes.
-3. Follow the `https://….trycloudflare.com` link in **Live logs**. The timer starts when Cloudflare provides the URL. The viewer can open while the guest is still starting. In ARM64 tests, iPadOS and macOS took about 40 seconds to send their first frame after the viewer started. The first frame may show the boot logo.
-4. The job streams `[iDroid]`, `[cloudflared]` and, where applicable, `[graphics]` logs. Closing the GitHub tab leaves the job running. Use **Cancel workflow** to end it early.
+3. Open a verified viewer link from **Live logs** or the run's **Summary → Viewer links**. All three tunnels start in parallel. The timer starts as soon as one viewer URL responds, or after 60 seconds if all are still unavailable. The viewer can open while the guest is still starting. In ARM64 tests, iPadOS and macOS took about 40 seconds to send their first frame after the viewer started. The first frame may show the boot logo.
+4. The job streams `[iDroid]`, `[cloudflare]`, `[localhost]`, `[pinggy]` and, where applicable, `[graphics]` logs. New or changed viewer links appear as notices in **Live logs**. Closing the GitHub tab leaves the job running. Use **Cancel workflow** to end it early.
+
+### Backup viewer links
+
+| Tunnel | Free service limits |
+| --- | --- |
+| **Cloudflare** (primary) | Temporary `trycloudflare.com` URL; DNS or tunnel availability can be delayed. |
+| **[localhost.run](https://localhost.run/docs/free-tier/)** (backup) | Shared free bandwidth; the domain can rotate during a session. Use the latest verified link in Live logs. |
+| **[Pinggy](https://pinggy.io/)** (backup) | Free tunnel expires after **60 minutes**, even in a longer Actions session. A browser may ask you to confirm the visit first. |
+
+The [tunnel manager](scripts/tunnels.py) checks each public URL's `/api/status`, not merely the provider's startup message, before announcing it as ready. This tests the host viewer, **not guest Internet access**. Slow or failed backups do not delay a working link or stop the guest. If Cloudflare is delayed, a working backup can be used immediately; Cloudflare continues trying in the background. If every tunnel fails, the guest and session timer still run, with a warning rather than a restart. The workflow does not renew free tunnels to bypass provider time limits.
+
+All links control the **same guest**, not separate boots. Each provider terminates HTTPS and can access traffic passing through it. Do not enter secrets. No account key, SSH agent or runner SSH configuration is sent to localhost.run or Pinggy.
 
 ## Systems and controls
 
@@ -22,7 +34,20 @@ Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://gith
 | **tvOS 27.3** | Apple TV 4K | Swipe on the screen like a remote touchpad and tap to select. Use the remote buttons or focus the display and press arrows, Enter or Escape. |
 | **HomeView 27.3** | Apple HomeView | From the clock, swipe up from the bottom edge or tap **Home** once. The app grid can take about 15 seconds to appear. Swipe up inside it to scroll. After inactivity, the clock returns. |
 
-macOS, watchOS, tvOS and HomeView are experimental. The runner uses Mesa Lavapipe to run Vulkan on the CPU. Rendering can be slow, especially on the Mac desktop and the 4K Apple TV display. The standalone watch starts at the watch face without iPhone pairing. Timers may wait for a phone restore.
+macOS, watchOS, tvOS and HomeView are experimental. The standalone watch starts at the watch face without iPhone pairing. Timers may wait for a phone restore.
+
+## vGPU
+
+| Guest | **Enable vGPU** off (default) | **Enable vGPU** on |
+| --- | --- | --- |
+| iOS, iPadOS | Direct CPU rendering | Experimental Metal rendering through the virtual GPU |
+| macOS, watchOS, tvOS, HomeView | vGPU required and enabled automatically | vGPU enabled |
+
+The run title shows the active mode, **CPU** or **vGPU**. On iOS, either mode works with the iDroid app and the same Sileo and tweak options. With vGPU off on iOS or iPadOS, the workflow skips the graphics setup and driver download.
+
+With **vGPU**, `reims-vgpu` and `metal2vulkan` translate Metal commands to Vulkan. Mesa Lavapipe runs them on the ARM64 runner's CPU. This can help apps that require Metal, but it can also make the interface slower. The guest refresh rate is set to 30 Hz in this mode; actual FPS can be much lower.
+
+In ARM64 tests with vGPU enabled, iPhone and iPad Home Screen icons took about two minutes to load after the viewer started. Wait for the page to change before tapping an icon after a swipe. If iOS or iPadOS feels sluggish, leave the box unchecked on the next run.
 
 ## iDroid app on iOS
 
@@ -34,7 +59,7 @@ The workflow [extracts the signed app and installer](scripts/prepare-ios.sh) fro
 
 ## Startup and Internet access
 
-Each session boots one guest once. The runner pulls the [standard ARM64 image](https://github.com/tiann/iDroid/commit/ebe84c3238fdfadeff7a15046a05d16907e0330a) by digest or uses the Sileo build below. It prepares the viewer, Python dependencies, cloudflared and guest components in parallel. No Xcode job, Docker image build or guest network test runs at startup. The tunnel opens as soon as the viewer starts listening.
+Each session boots one guest once. The runner pulls the [standard ARM64 image](https://github.com/tiann/iDroid/commit/ebe84c3238fdfadeff7a15046a05d16907e0330a) by digest or uses the Sileo build below. It prepares the viewer, Python dependencies, cloudflared and guest components in parallel. No Xcode job, Docker image build or guest network test runs at startup. The three tunnels start as soon as the viewer starts listening; their URL checks do not wait for a guest frame.
 
 The [firmware downloader](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/fetch-firmware.py) requests only the required IPSW members using explicit byte ranges. This avoids HTTP 501 on Apple CDN nodes that reject suffix ranges. Apple TV uses the complete OTA archive. If a large transfer stays below 2 MiB/s for three consecutive progress reports, the downloader can reconnect and resume from the last byte written, up to twice per file. The image's `fwprep` installs the selected firmware.
 
@@ -72,4 +97,4 @@ The workflow runs manually, one session at a time. The entire job counts toward 
 
 ## Offline checks
 
-On Linux with Bash, Python 3 and PyYAML, run `python3 -B -m unittest discover -s tests`. The tests verify the workflow defaults, both archive checksums and Docker arguments for every system and package setting. They use a Docker stub and download no firmware.
+On Linux with Bash, Python 3 and PyYAML, run `python3 -B -m unittest discover -s tests`. The tests verify the workflow defaults, both archive checksums, driver selection and Docker arguments for every combination of system, vGPU, Sileo and tweak settings. They also check tunnel URL validation, delayed DNS, failed backups, domain rotation and child-process cleanup. The checks use stubs, contact no tunnel providers and download no firmware.

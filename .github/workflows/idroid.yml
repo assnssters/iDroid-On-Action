@@ -1,5 +1,8 @@
 name: iDroid
-run-name: iDroid · ${{ inputs.system }} · ${{ inputs.minutes }} min · ${{ inputs.width }} px${{ inputs.system == 'iOS' && inputs.sileo && (inputs.tweaks && ' · Sileo + tweaks' || ' · Sileo') || '' }}
+run-name: >-
+  iDroid · ${{ inputs.system }} · ${{ inputs.minutes }} min · ${{ inputs.width }} px
+  · ${{ (inputs.vgpu || (inputs.system != 'iOS' && inputs.system != 'iPadOS')) && 'vGPU' || 'CPU' }}${{
+  inputs.system == 'iOS' && inputs.sileo && (inputs.tweaks && ' · Sileo + tweaks' || ' · Sileo') || '' }}
 
 on:
   workflow_dispatch:
@@ -11,7 +14,7 @@ on:
         default: iOS
         options: [iOS, iPadOS, macOS, watchOS, tvOS, HomeView]
       minutes:
-        description: Session length after the tunnel URL appears (minutes)
+        description: Session length after tunnel startup (minutes)
         type: choice
         required: true
         default: '30'
@@ -22,6 +25,10 @@ on:
         required: true
         default: '540'
         options: ['400', '540', '720', '1080', '1280']
+      vgpu:
+        description: Enable vGPU on iOS and iPadOS (experimental, runs on CPU; always on for other systems)
+        type: boolean
+        default: false
       sileo:
         description: Enable Sileo (iOS only)
         type: boolean
@@ -62,18 +69,23 @@ jobs:
         timeout-minutes: 10
         env:
           REQUESTED_SILEO: ${{ inputs.sileo }}
+          REQUESTED_VGPU: ${{ inputs.vgpu }}
         run: |
+          # iOS and iPadOS share the phone driver. The other guests require Metal.
+          bundle=''
+          if [[ "$REQUESTED_VGPU" == true ]]; then bundle=gpu; fi
           case "$SYSTEM" in
             iOS)      device=iPhone14,7;        dns=idroid-dns;     space=50000000000 ;;
             iPadOS)   device=iPad14,1;          dns=idroid-dns;     space=50000000000 ;;
-            macOS)    device=MacBookAir10,1;    dns=idroid-dns-mac; space=65000000000 ;;
-            watchOS)  device=Watch7,1;          dns='';             space=24000000000 ;;
-            tvOS)     device=AppleTV14,1;       dns=idroid-dns;     space=26000000000 ;;
-            HomeView) device=HomeAccessory17,1; dns=idroid-dns;     space=29000000000 ;;
+            macOS)    device=MacBookAir10,1;    dns=idroid-dns-mac; space=65000000000; bundle=gpu-mac ;;
+            watchOS)  device=Watch7,1;          dns='';             space=24000000000; bundle=gpu-watch ;;
+            tvOS)     device=AppleTV14,1;       dns=idroid-dns;     space=26000000000; bundle=gpu-watch ;;
+            HomeView) device=HomeAccessory17,1; dns=idroid-dns;     space=29000000000; bundle=gpu-watch ;;
             *) echo '::error::Unsupported guest system.'; exit 1 ;;
           esac
           echo "Guest: $SYSTEM ($device)"
           echo "DEVICE=$device" >> "$GITHUB_ENV"
+          echo "GPU_BUNDLE=$bundle" >> "$GITHUB_ENV"
           if [[ "$SYSTEM" != iOS && ( "$REQUESTED_SILEO" == true || "$TWEAKS" == true ) ]]; then
             echo "::warning::Sileo and tweaks are iOS-only. Starting a standard $SYSTEM session."
           elif [[ "$SILEO" != true && "$TWEAKS" == true ]]; then
@@ -88,9 +100,13 @@ jobs:
           if [[ "$SYSTEM" == iOS ]]; then
             bash scripts/prepare-ios.sh &
             pids+=("$!")
-          elif [[ "$SYSTEM" != iPadOS ]]; then
-            bash scripts/prepare-graphics.sh &
+          fi
+          if [[ -n "$bundle" ]]; then
+            echo "Graphics: vGPU via Mesa Lavapipe on CPU ($bundle)"
+            bash scripts/prepare-graphics.sh "$bundle" &
             pids+=("$!")
+          else
+            echo 'Graphics: CPU rendering'
           fi
           # Free unused SDKs only on this disposable GitHub-hosted VM.
           if (( $(df -B1 --output=avail / | tail -1) < space )); then
@@ -125,7 +141,7 @@ jobs:
           dpkg-deb -x wsproto.deb viewer-libs
           for pid in "${pids[@]}"; do wait "$pid"; done
 
-      - name: Start iDroid, prepare firmware and open the tunnel
+      - name: Start iDroid, prepare firmware and open the tunnels
         id: start
         timeout-minutes: 45
         env:
@@ -135,27 +151,7 @@ jobs:
           if [[ "$SYSTEM" != watchOS ]]; then
             guest+=(-v "$RUNNER_TEMP/idroid-dns:/opt/idroid/guest/idroid-dns:ro")
           fi
-          cpu_args='--system-env CA_DISABLE_ASYNCHRONOUS=1'
-          if [[ "$SYSTEM" == iOS ]]; then
-            guest+=(
-              -v "$RUNNER_TEMP/ios/Install.app:/opt/idroid/guest/Install.app:ro"
-              -v "$RUNNER_TEMP/ios/guest-share.py:/opt/idroid/docker/guest-share.py:ro"
-              -v "$RUNNER_TEMP/ios/ipa-preflight.py:/opt/idroid/docker/ipa-preflight.py:ro"
-            )
-            if [[ "$SILEO" == true ]]; then
-              args=--sileo
-              if [[ "$TWEAKS" == true ]]; then args+=' --tweaks'; fi
-              guest+=(
-                -e IDROID_ARGS="$cpu_args $args" -e IDROID_PACKAGE_ROOT=/opt/idroid/sileo
-                -v "$RUNNER_TEMP/sileo/root:/opt/idroid/sileo:ro"
-              )
-              echo "iDroid guest options: $args"
-            else
-              guest+=(-e IDROID_ARGS="$cpu_args" -v "$RUNNER_TEMP/ios/idroid-installd:/opt/idroid/guest/idroid-installd:ro")
-            fi
-          elif [[ "$SYSTEM" == iPadOS ]]; then
-            guest+=(-e IDROID_ARGS="$cpu_args")
-          else
+          if [[ -n "$GPU_BUNDLE" ]]; then
             # The Metal driver talks to the headless Linux host over a Unix socket.
             kill -0 "$GPU_PID"
             args=(--gpu /run/idroid/device --gpu-not cameracaptured --system-env RB_DISABLE_GPU=1
@@ -168,16 +164,38 @@ jobs:
               args+=(--panel "$panel" --touch-rotate 0)
             else
               args+=(--system-env CA_DISABLE_PRECOMPILED_PIPELINES=1 --system-env CA_DISABLE_COMPRESSED_CG_IMAGES=1)
+              if [[ "$GPU_BUNDLE" == gpu ]]; then args+=(--system-env CA_VIBRANT_CLAMP_LIMIT=1); fi
             fi
             guest+=(
               -v "$RUNNER_TEMP/graphics/socket:/run/idroid:ro"
               -v "$RUNNER_TEMP/graphics/reims-graphics.bundle:/opt/idroid/guest/reims-graphics.bundle:ro"
-              -e IDROID_ARGS="${args[*]}" -e IDROID_REFRESH=30
+              -e IDROID_REFRESH=30
             )
+          else
+            args=(--system-env CA_DISABLE_ASYNCHRONOUS=1)
           fi
+          if [[ "$SYSTEM" == iOS ]]; then
+            guest+=(
+              -v "$RUNNER_TEMP/ios/Install.app:/opt/idroid/guest/Install.app:ro"
+              -v "$RUNNER_TEMP/ios/guest-share.py:/opt/idroid/docker/guest-share.py:ro"
+              -v "$RUNNER_TEMP/ios/ipa-preflight.py:/opt/idroid/docker/ipa-preflight.py:ro"
+            )
+            if [[ "$SILEO" == true ]]; then
+              args+=(--sileo)
+              if [[ "$TWEAKS" == true ]]; then args+=(--tweaks); fi
+              guest+=(
+                -e IDROID_PACKAGE_ROOT=/opt/idroid/sileo
+                -v "$RUNNER_TEMP/sileo/root:/opt/idroid/sileo:ro"
+              )
+            else
+              guest+=(-v "$RUNNER_TEMP/ios/idroid-installd:/opt/idroid/guest/idroid-installd:ro")
+            fi
+          fi
+          echo "iDroid guest options: ${args[*]}"
           docker run --rm -dit --name idroid \
             --platform linux/arm64 \
             --security-opt seccomp=unconfined \
+            -e IDROID_ARGS="${args[*]}" \
             -e IDROID_DEVICE="$DEVICE" \
             -e IDROID_WEB_WIDTH="$STREAM_WIDTH" \
             -e PYTHONPATH=/opt/idroid/viewer-libs \
@@ -190,7 +208,7 @@ jobs:
             "${guest[@]}" \
             "$IMAGE"
 
-          # Start the tunnel as soon as the viewer binds port 8080, during guest boot.
+          # Start the tunnels as soon as the viewer binds port 8080, during guest boot.
           exec {log_fd}< <(docker logs -f idroid 2>&1)
           logs_pid=$!
           trap 'kill "$logs_pid" 2>/dev/null || true' EXIT
@@ -204,44 +222,34 @@ jobs:
           done
           echo "since=$(date -u +%FT%T.%NZ)" >> "$GITHUB_OUTPUT"
 
-          log="$RUNNER_TEMP/cloudflared.log"
-          "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --protocol http2 --url "$ORIGIN" \
-            </dev/null >"$log" 2>&1 &
+          python3 -u scripts/tunnels.py run </dev/null >"$RUNNER_TEMP/tunnels.log" 2>&1 &
           pid=$!
-          echo "TUNNEL_PID=$pid" >> "$GITHUB_ENV"
-          # Quick Tunnel hosts can include a zone, e.g. name.z1.trycloudflare.com.
-          tunnel_re='(https://([a-z0-9-]+\.)+trycloudflare\.com)([[:space:]|/]|$)'
-          for _ in {1..60}; do
-            if [[ -s "$log" && $(<"$log") =~ $tunnel_re ]]; then
-              echo "url=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 1
-          done
-          cat "$log"
-          echo '::error::Could not read a Quick Tunnel URL from the cloudflared log.'
-          exit 1
+          echo "TUNNELS_PID=$pid" >> "$GITHUB_ENV"
+          # Any verified link is enough; slow or failed backups never block it.
+          url="$(python3 scripts/tunnels.py wait --pid "$pid")"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          if [[ -z "$url" ]]; then
+            echo '::warning::No tunnel is ready yet. Keeping the guest running; watch Live logs for links.'
+          fi
 
-      - name: 'Live logs · ${{ steps.start.outputs.url }}'
+      - name: 'Live logs · ${{ steps.start.outputs.url || ''viewer links below'' }}'
         env:
-          URL: ${{ steps.start.outputs.url }}
           SINCE: ${{ steps.start.outputs.since }}
           MINUTES: ${{ inputs.minutes }}
         run: |
           docker logs --since "$SINCE" -f idroid > >(sed -u 's/^/[iDroid] /') 2>&1 &
           logs_pid=$!
-          tail --pid="$TUNNEL_PID" -n +1 -f "$RUNNER_TEMP/cloudflared.log" > >(sed -u 's/^/[cloudflared] /') &
+          tail --pid="$TUNNELS_PID" -n +1 -f "$RUNNER_TEMP/tunnels.log" &
           tunnel_logs_pid=$!
-          streams=("$logs_pid" "$tunnel_logs_pid")
+          streams=("$logs_pid")
           if [[ -n "${GPU_PID:-}" ]]; then
             tail --pid="$GPU_PID" -n 10 -f "$RUNNER_TEMP/graphics/gpu.log" > >(sed -u 's/^/[graphics] /') &
             streams+=("$!")
           fi
-          trap 'kill "${streams[@]}" 2>/dev/null || true' EXIT
+          trap 'kill "${streams[@]}" "$tunnel_logs_pid" "${timer:-}" 2>/dev/null || true' EXIT
 
-          echo "::notice title=iDroid::$URL"
-          echo "[Open the viewer]($URL) · This link expires when the $MINUTES-minute session ends." >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/tunnels.py summary >> "$GITHUB_STEP_SUMMARY"
+          echo "Session length: $MINUTES minutes. Links expire when their tunnel or this job ends." >> "$GITHUB_STEP_SUMMARY"
 
           sleep "$((MINUTES * 60))" &
           timer=$!
@@ -251,11 +259,18 @@ jobs:
             exit 1
           fi
 
-      - name: Close the tunnel and stop iDroid
+      - name: Close the tunnels and stop iDroid
         if: always()
         timeout-minutes: 1
         run: |
-          if [[ -n "${TUNNEL_PID:-}" ]]; then kill "$TUNNEL_PID" 2>/dev/null || true; fi
+          if [[ -n "${TUNNELS_PID:-}" ]]; then
+            kill "$TUNNELS_PID" 2>/dev/null || true
+            # Let the manager reap its cloudflared/SSH children before the VM exits.
+            for _ in {1..125}; do
+              kill -0 "$TUNNELS_PID" 2>/dev/null || break
+              sleep .2
+            done
+          fi
           docker stop -t 5 idroid || true
           if [[ -n "${GPU_PID:-}" ]]; then kill "$GPU_PID" 2>/dev/null || true; fi
           df -h /

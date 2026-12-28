@@ -2,6 +2,7 @@
 """Offline workflow checks. Run on Linux with Python 3, PyYAML and Bash."""
 
 import hashlib
+from itertools import product
 from pathlib import Path
 import subprocess
 import tarfile
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/idroid.yml'
 SYSTEMS = {'iOS': 'iPhone14,7', 'iPadOS': 'iPad14,1', 'macOS': 'MacBookAir10,1',
            'watchOS': 'Watch7,1', 'tvOS': 'AppleTV14,1', 'HomeView': 'HomeAccessory17,1'}
+REQUIRED_BUNDLES = {'macOS': 'gpu-mac', 'watchOS': 'gpu-watch', 'tvOS': 'gpu-watch', 'HomeView': 'gpu-watch'}
 
 
 class Workflow(unittest.TestCase):
@@ -26,10 +28,10 @@ class Workflow(unittest.TestCase):
         cls.inputs = cls.events['workflow_dispatch']['inputs']
         cls.concurrency = workflow['concurrency']
         cls.job = workflow['jobs']['idroid']
-        prepare, start, _, _ = [step['run'] for step in cls.job['steps'] if 'run' in step]
-        # Stop before starting downloads or following logs. The shell sees only
-        # builtins and the stub below; no Docker daemon, network or guest needed.
-        cls.select = prepare[:prepare.index('pids=()')]
+        prepare, start, cls.live, _ = [step['run'] for step in cls.job['steps'] if 'run' in step]
+        # Stub Docker and the preparation scripts, stopping before disk cleanup
+        # and downloads. The shell sees only builtins and our stubs.
+        cls.select = prepare[:prepare.index('if (( $(df -B1')]
         cls.start = start[:start.index('exec {log_fd}')]
 
     def test_defaults(self):
@@ -40,9 +42,10 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.inputs['system']['default'], 'iOS')
         self.assertEqual(self.inputs['width']['options'], ['400', '540', '720', '1080', '1280'])
         self.assertEqual(self.inputs['width']['default'], '540')
-        for flag in ('sileo', 'tweaks'):
+        for flag in ('vgpu', 'sileo', 'tweaks'):
             self.assertEqual(self.inputs[flag]['type'], 'boolean')
             self.assertIs(self.inputs[flag]['default'], False)
+        self.assertEqual(self.job['steps'][1]['env']['REQUESTED_VGPU'], '${{ inputs.vgpu }}')
 
     def test_vendor_checksums(self):
         notes = (ROOT / 'vendor/README.md').read_text()
@@ -64,22 +67,77 @@ class Workflow(unittest.TestCase):
                         digest = hashlib.sha256(stream.read()).hexdigest()
                     self.assertIn(f'`{binary}` | `{digest}`', notes)
 
-    def launch(self, system, sileo, tweaks, width='540'):
+    def test_live_logs_ignore_failed_tunnels_but_monitor_guest_and_gpu(self):
+        stubs = '''
+        docker() {
+            if [[ "$CASE" == lost_container ]]; then exec /bin/sleep .05; fi
+            exec /bin/sleep 2
+        }
+        tail() {
+            if [[ "${@: -1}" == */gpu.log ]]; then
+                if [[ "$CASE" == lost_gpu ]]; then exec /bin/sleep .05; fi
+                exec /bin/sleep 2
+            fi
+            return 1  # A failed tunnel follower must not end the guest session.
+        }
+        python3() { :; }
+        sleep() { exec /bin/sleep .2; }
+        '''
+        for case, gpu, expected in [('ok', '', 0), ('ok', '1', 0),
+                                    ('lost_container', '', 1), ('lost_gpu', '1', 1)]:
+            with self.subTest(case=case, gpu=gpu), tempfile.TemporaryDirectory() as tmp:
+                env = dict(PATH='/usr/bin:/bin', RUNNER_TEMP=tmp, MINUTES='1', CASE=case,
+                           SINCE='2026-01-01T00:00:00Z', TUNNELS_PID='1', GPU_PID=gpu,
+                           GITHUB_STEP_SUMMARY=tmp + '/summary')
+                result = subprocess.run(['/bin/bash', '-euo', 'pipefail', '-c', stubs + self.live],
+                                        env=env, text=True, capture_output=True, timeout=3)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def launch(self, system, sileo, tweaks, width='540', *, vgpu=False):
         script = '''
-        docker() { printf '%s\\n' "$@" >> "$RUNNER_TEMP/argv"; }
-        GPU_PID=$$
-        ''' + self.select + '\nsource "$GITHUB_ENV"\nprintf "%s" "$dns" > "$RUNNER_TEMP/dns"\n' + self.start
+        docker() {
+            if [[ "$1" != pull ]]; then printf '%s\\n' "$@" >> "$RUNNER_TEMP/argv"; fi
+        }
+        bash() {
+            printf '%s\\n' "$*" >> "$RUNNER_TEMP/scripts"
+            if [[ "$1" == scripts/prepare-graphics.sh ]]; then echo "GPU_PID=$$" >> "$GITHUB_ENV"; fi
+        }
+        ''' + self.select + '''
+        for pid in "${pids[@]}"; do wait "$pid"; done
+        source "$GITHUB_ENV"
+        printf "%s" "$dns" > "$RUNNER_TEMP/dns"
+        ''' + self.start
         with tempfile.TemporaryDirectory() as tmp:
-            flags = {'REQUESTED_SILEO': sileo, 'SILEO': system == 'iOS' and sileo, 'TWEAKS': tweaks}
+            flags = {'REQUESTED_VGPU': vgpu, 'REQUESTED_SILEO': sileo,
+                     'SILEO': system == 'iOS' and sileo, 'TWEAKS': tweaks}
             env = {key: str(value).lower() for key, value in flags.items()}
             env.update(PATH=tmp, SYSTEM=system, STREAM_WIDTH=width, IMAGE='test-image',
                        RUNNER_TEMP=tmp, GITHUB_ENV=tmp + '/env')
             result = subprocess.run(['/bin/bash', '-eu', '-c', script], env=env, cwd=tmp,
                                     text=True, stdout=subprocess.PIPE, timeout=5, check=True)
             args = (Path(tmp) / 'argv').read_text().splitlines()
+            bundle = REQUIRED_BUNDLES.get(system, 'gpu' if vgpu else '')
+            scripts = Path(tmp) / 'scripts'
+            expected = ['scripts/prepare-ios.sh'] if system == 'iOS' else []
+            if bundle:
+                expected.append('scripts/prepare-graphics.sh ' + bundle)
+            self.assertCountEqual(scripts.read_text().splitlines() if scripts.exists() else [], expected)
+            self.assertIn('Graphics: vGPU' if bundle else 'Graphics: CPU rendering', result.stdout)
             dns = {'watchOS': '', 'macOS': 'idroid-dns-mac'}.get(system, 'idroid-dns')
             self.assertEqual((Path(tmp) / 'dns').read_text(), dns)
             self.assertEqual(args.count('run'), 1)
+            # Graphics and package flags must reach ikernel in one environment value.
+            options = [arg.split('=', 1)[1] for arg in args if arg.startswith('IDROID_ARGS=')]
+            self.assertEqual(len(options), 1)
+            guest_args = options[0].split()
+            if bundle:
+                self.assertEqual(guest_args[:2], ['--gpu', '/run/idroid/device'])
+            else:
+                self.assertNotIn('--gpu', guest_args)
+            self.assertEqual('CA_DISABLE_ASYNCHRONOUS=1' in guest_args, not bundle)
+            enabled = system == 'iOS' and sileo
+            self.assertEqual('--sileo' in guest_args, enabled)
+            self.assertEqual('--tweaks' in guest_args, enabled and tweaks)
             self.assertEqual(args[-1], 'test-image')
             for arg in ['-dit', 'linux/arm64', '127.0.0.1:8080:8080', 'IDROID_WEB_WIDTH=' + width,
                         'IDROID_DEVICE=' + SYSTEMS[system]]:
@@ -99,29 +157,29 @@ class Workflow(unittest.TestCase):
                 self.assertIn('--panel 1280x800@144 --touch-rotate 0', cmd)
 
     def test_device_mounts_and_controls(self):
-        for system in SYSTEMS:
-            with self.subTest(system=system):
-                cmd, _ = self.launch(system, False, False)
+        for system, vgpu in product(SYSTEMS, (False, True)):
+            with self.subTest(system=system, vgpu=vgpu):
+                cmd, _ = self.launch(system, False, False, vgpu=vgpu)
+                gpu = system in REQUIRED_BUNDLES or vgpu
                 self.assertEqual('idroid-dns:ro' in cmd, system != 'watchOS')
                 self.assertIn('fetch-firmware.py:/opt/idroid/docker/fetch-firmware.py:ro', cmd)
                 for part in ('idroid-installd:ro', 'Install.app:ro', 'guest-share.py:ro', 'ipa-preflight.py:ro'):
                     self.assertEqual(part in cmd, system == 'iOS')
-                for part in ('--gpu /run/idroid/device', '/run/idroid:ro', 'reims-graphics.bundle:ro', 'IDROID_REFRESH=30'):
-                    self.assertEqual(part in cmd, system not in ('iOS', 'iPadOS'))
-                self.assertEqual('CA_DISABLE_ASYNCHRONOUS=1' in cmd, system in ('iOS', 'iPadOS'))
+                for part in ('/run/idroid:ro', 'reims-graphics.bundle:ro',
+                             'IDROID_REFRESH=30', '--gpu-not cameracaptured', 'RB_DISABLE_GPU=1'):
+                    self.assertEqual(part in cmd, gpu)
+                for flag in ('CA_DISABLE_PRECOMPILED_PIPELINES=1', 'CA_DISABLE_COMPRESSED_CG_IMAGES=1'):
+                    self.assertEqual(flag in cmd, gpu and system != 'macOS')
+                self.assertEqual('CA_VIBRANT_CLAMP_LIMIT=1' in cmd, vgpu and system in ('iOS', 'iPadOS'))
                 self.assertEqual('--panel 1280x800@144 --touch-rotate 0' in cmd, system == 'macOS')
 
     def test_optional_packages(self):
-        for system in SYSTEMS:
+        for system, vgpu in product(SYSTEMS, (False, True)):
             for sileo, tweaks in [(False, True), (True, False), (True, True)]:
-                with self.subTest(system=system, sileo=sileo, tweaks=tweaks):
-                    cmd, logs = self.launch(system, sileo, tweaks)
+                with self.subTest(system=system, vgpu=vgpu, sileo=sileo, tweaks=tweaks):
+                    cmd, logs = self.launch(system, sileo, tweaks, vgpu=vgpu)
                     enabled = system == 'iOS' and sileo
                     self.assertEqual('::warning::' in logs, not enabled)
-                    self.assertEqual('--sileo' in cmd, enabled)
                     self.assertEqual('IDROID_PACKAGE_ROOT=' in cmd, enabled)
-                    self.assertEqual('--tweaks' in cmd, enabled and tweaks)
                     self.assertEqual('Install.app:ro' in cmd, system == 'iOS')
-                    self.assertEqual(cmd.count('IDROID_ARGS='), 1)
                     self.assertEqual('idroid-installd:ro' in cmd, system == 'iOS' and not sileo)
-                    self.assertEqual('CA_DISABLE_ASYNCHRONOUS=1' in cmd, system in ('iOS', 'iPadOS'))
