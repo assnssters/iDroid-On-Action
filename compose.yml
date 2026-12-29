@@ -30,6 +30,7 @@ services:
       IDROID_REFRESH: "30"
       IDROID_PACKAGE_ROOT: /opt/idroid/sileo
       LP_NUM_THREADS: "${LP_NUM_THREADS:-3}"
+      # Full vGPU composition + apps, not Hybrid. Keep the existing camera workaround.
       IDROID_ARGS: >-
         --sileo --tweaks
         --gpu /run/idroid/device --gpu-not cameracaptured

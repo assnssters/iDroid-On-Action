@@ -8,7 +8,7 @@ Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://gith
 
 ### Docker Compose on your own ARM64 machine
 
-[`compose.yml`](compose.yml) enables **privileged iOS + Sileo + tweak loading + vGPU**,
+[`compose.yml`](compose.yml) enables **privileged iOS + Sileo + tweak loading + full vGPU composition**,
 the DNS bridge, IPA assistant and the existing multitouch/fullscreen/FPS viewer:
 
 ```sh
@@ -20,6 +20,10 @@ Open **http://127.0.0.1:8080**. Use native ARM64 Linux (kernel 5.13+), preferabl
 16 GB RAM and at least 50 GB free disk. The build prepares the verified components;
 the first start downloads firmware. The named volume preserves guest data and packages.
 No tunnel or Actions run is started. Do not use `down -v` if you want to keep your data.
+
+Compose uses the same full-vGPU arguments as Actions with vGPU selected: the compositor
+(`backboardd`) and app Metal rendering stay on vGPU, not Hybrid/apps-only mode. The
+existing camera exclusion and rendering compatibility workarounds remain unchanged.
 
 Privileged mode grants extensive host access: run only on a trusted, dedicated machine.
 The viewer has no authentication; binding to the network with `IDROID_BIND_HOST=0.0.0.0`
