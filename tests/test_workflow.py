@@ -53,6 +53,8 @@ class Workflow(unittest.TestCase):
             ('idroid-dns-arm64e', WORKFLOW, ['idroid-dns', 'idroid-dns-mac']),
             ('linux-arm64', ROOT / 'scripts/prepare-graphics.sh',
              ['gpu-host', 'libreims_vgpu.so', 'reims-vgpu-compile']),
+            ('idroid-share-kernels', ROOT / 'scripts/prepare-kernel.sh',
+             ['ikernel-standard', 'ikernel-sileo']),
         ]:
             path = f'vendor/{name}.tar.gz'
             sha = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
@@ -163,7 +165,8 @@ class Workflow(unittest.TestCase):
                 gpu = system in REQUIRED_BUNDLES or vgpu
                 self.assertEqual('idroid-dns:ro' in cmd, system != 'watchOS')
                 self.assertIn('fetch-firmware.py:/opt/idroid/docker/fetch-firmware.py:ro', cmd)
-                for part in ('idroid-installd:ro', 'Install.app:ro', 'guest-share.py:ro', 'ipa-preflight.py:ro'):
+                for part in ('idroid-installd:ro', 'Install.app:ro', 'guest-share.py:ro', 'ipa-preflight.py:ro',
+                             'ios/ikernel:/usr/local/bin/ikernel:ro'):
                     self.assertEqual(part in cmd, system == 'iOS')
                 for part in ('/run/idroid:ro', 'reims-graphics.bundle:ro',
                              'IDROID_REFRESH=30', '--gpu-not cameracaptured', 'RB_DISABLE_GPU=1'):

@@ -4,6 +4,7 @@
 # used by both iOS images. Newer APKs combine several daemons into one.
 set -euo pipefail
 scripts=$(cd "$(dirname "$0")" && pwd)
+bash "$scripts/prepare-kernel.sh"
 mkdir -p "$RUNNER_TEMP/ios"
 cd "$RUNNER_TEMP/ios"
 src="https://raw.githubusercontent.com/assnssters/iDroid/$IDROID_REF"

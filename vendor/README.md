@@ -1,6 +1,21 @@
 # Prebuilt components
 
-The [workflow](../.github/workflows/idroid.yml) and [graphics setup](../scripts/prepare-graphics.sh) verify the archive SHA-256 values before extracting binaries. Neither archive contains Apple firmware.
+The preparation scripts verify archive SHA-256 values before extracting binaries. None of the archives contains Apple firmware.
+
+## iOS Share lookup kernels
+
+[`idroid-share-kernels.tar.gz`](idroid-share-kernels.tar.gz) contains static Linux ARM64 `ikernel` builds for the two pinned iOS images. The [selection script](../scripts/prepare-kernel.sh) uses the standard build normally and the Sileo build only when Sileo is selected. Other guest systems keep the image's original kernel.
+
+Both builds let `lsd` authorize `pkd` and let `pkd` pass its own cached LaunchServices map/unredaction gate, preserving the existing `locationd` compatibility. An explicit query flag limits this answer to no-operation `sandbox_check` on the phone; internal profile-vault checks retain the applied profile. This is not general sandbox-policy emulation. Path checks, POSIX UIDs, entitlements and launchd jobs remain unchanged. No send/receive voucher experiment is included. The image's `fwprep` and the v0.12.0 signed assistant/installer remain unchanged. [E2E results](../docs/ipa-share-validation.md) cover full Share, Cancel, Install and Open on both CPU images and standard vGPU. The experimental vGPU + Sileo test stalled before Share and is not a pass.
+
+| File | SHA-256 |
+| --- | --- |
+| `ikernel-standard` | `6e497c7c75da9a8e1e7429700b40d7f79383451ec9c7b495956280a0782c870f` |
+| `ikernel-sileo` | `99c405aabda45e220066faac088fe77118a6c4bcd4ae60aee654c59a04758de6` |
+
+The archive includes complete kernel build sources, a separate applied patch for each variant, query-scope and native host tests, `docs/share-launchservices.md`, GPL-3.0 license, toolchain notices and rebuild instructions. Standard source is [ebe84c32](https://github.com/assnssters/iDroid/tree/ebe84c3238fdfadeff7a15046a05d16907e0330a); Sileo source is [df9f5722](https://github.com/assnssters/iDroid/tree/df9f5722b460d08635acc0d4458911d15738fd2f), each with its bundled patch. Both were cross-built with GCC 15.2 and CMake on Linux. No image build or compilation is added to session startup.
+
+Both variants were rebuilt from the bundled sources in another directory. The stripped executables differ only in the 20-byte GNU build ID, which the linker calculated before stripping path-dependent debug information; all other bytes match. This is not a byte-for-byte reproducible build claim.
 
 ## DNS bridges
 

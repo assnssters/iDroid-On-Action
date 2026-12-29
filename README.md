@@ -49,19 +49,25 @@ With **vGPU**, `reims-vgpu` and `metal2vulkan` translate Metal commands to Vulka
 
 In ARM64 tests with vGPU enabled, iPhone and iPad Home Screen icons took about two minutes to load after the viewer started. Wait for the page to change before tapping an icon after a swipe. If iOS or iPadOS feels sluggish, leave the box unchecked on the next run.
 
+**With Sileo, prefer CPU rendering.** The final vGPU + Sileo Share test launched Files but stopped updating the display before reaching Share. That combination is not validated; standard vGPU and both CPU configurations passed the full IPA flow.
+
 ## iDroid app on iOS
 
 From the Home Screen with widgets, swipe left once. Look for **iDroid** (a green robot on white) on the second page, with or without Sileo. While iOS finishes loading icons, you can tap the gray square labeled **iDroid**.
 
-**File selection is currently limited.** In ARM64 tests, **Choose a file** displayed a blank sheet. Swipe down from the top of the sheet to dismiss it. **Files → Share** listed iDroid, but tapping it did not open the installation prompt. Only a test IPA submitted directly to the installer queue completed installation.
+**Use Files → Share → iDroid for IPA files.** Check the app details in the preview, then choose **Install** or **Cancel**. Cancel discards the staged file without installing it. After a successful installation, choose **Open**. The [validation notes](docs/ipa-share-validation.md) record the tested configurations and limitations.
 
-The workflow [extracts the signed app and installer](scripts/prepare-ios.sh) from the official [v0.12.0 APK](https://github.com/tiann/iDroid/releases/tag/v0.12.0). A [Docker worker](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/guest-share.py) handles confirmed `.ipa` and `.tipa` requests and the guest installer reports the result. Use only trusted, unencrypted arm64 builds. Each archive must contain one application and fit within the available space (4 GiB maximum unpacked). The browser has no direct upload facility, and the Android folder and clipboard options require an Android host.
+Wait for Files' blue folder icon and for its controls and file list to finish rendering before using Share, especially with vGPU enabled.
+
+**Choose a file remains limited:** in ARM64 tests it displayed a blank sheet. Swipe down from the top of that sheet to dismiss it, then use Files' Share action instead. This fix does not add browser uploads or Android folder/clipboard integration to Linux.
+
+The workflow [extracts the signed app and installer](scripts/prepare-ios.sh) from the official [v0.12.0 APK](https://github.com/tiann/iDroid/releases/tag/v0.12.0). A [Docker worker](https://github.com/assnssters/iDroid/blob/7d616fcc266e2d9521ac2bb167d9cb19045a0952/docker/guest-share.py) handles confirmed `.ipa` and `.tipa` requests and the guest installer reports the result. Use only trusted, unencrypted arm64 builds. Each archive must contain one application and fit within the available space (4 GiB maximum unpacked). The browser has no direct upload facility, and the Android folder and clipboard options require an Android host.
 
 ## Startup and Internet access
 
 Each session boots one guest once. The runner pulls the [standard ARM64 image](https://github.com/tiann/iDroid/commit/ebe84c3238fdfadeff7a15046a05d16907e0330a) by digest or uses the Sileo build below. It prepares the viewer, Python dependencies, cloudflared and guest components in parallel. No Xcode job, Docker image build or guest network test runs at startup. The three tunnels start as soon as the viewer starts listening; their URL checks do not wait for a guest frame.
 
-The [firmware downloader](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/fetch-firmware.py) requests only the required IPSW members using explicit byte ranges. This avoids HTTP 501 on Apple CDN nodes that reject suffix ranges. Apple TV uses the complete OTA archive. If a large transfer stays below 2 MiB/s for three consecutive progress reports, the downloader can reconnect and resume from the last byte written, up to twice per file. The image's `fwprep` installs the selected firmware.
+The [firmware downloader](https://github.com/assnssters/iDroid/blob/7d616fcc266e2d9521ac2bb167d9cb19045a0952/docker/fetch-firmware.py) requests only the required IPSW members using explicit byte ranges. This avoids HTTP 501 on Apple CDN nodes that reject suffix ranges. Apple TV uses the complete OTA archive. If a large transfer stays below 2 MiB/s for three consecutive progress reports, the downloader can reconnect and resume from the last byte written, up to twice per file. The image's `fwprep` installs the selected firmware.
 
 The entrypoint stages a prebuilt DNS bridge before boot: `idroid-dns` on iOS and iPadOS, `idroid-dns-mac` on macOS and the iOS bridge adapted by `fwprep tv-binary` on tvOS and HomeView. The bridge uses the container's connection, independently of Wi-Fi and cellular icons. watchOS has no iDroid DNS daemon.
 
@@ -80,11 +86,11 @@ Both checkboxes default to off. Selecting either on a system other than iOS prod
 
 After iOS finishes starting, swipe left on the Home Screen to find **Sileo**. Tweak loading requires a compatible rootless injector and tweaks installed in the guest. The workflow does not install either automatically. Use only trusted packages: they can change guest data or cause crashes. Relaunch affected apps after installing a tweak. Packages that require a full reboot cannot carry over to another run because the runner and its storage are temporary.
 
-Sileo sessions use an [earlier official ARM64 build](https://github.com/tiann/iDroid/commit/df9f5722b460d08635acc0d4458911d15738fd2f) that supports `--sileo`. [Preparation](scripts/prepare-sileo.sh) uses iDroid's `fwprep sileo`, Java bootstrap and the same v0.12.0 APK as the iDroid app. It downloads Procursus and Sileo directly from their projects and verifies the inputs before installation. The [entrypoint](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/entrypoint.sh) copies the prepared files after firmware extraction and refreshes launch jobs before iOS starts.
+Sileo sessions use an [earlier official ARM64 build](https://github.com/tiann/iDroid/commit/df9f5722b460d08635acc0d4458911d15738fd2f) that supports `--sileo`. [Preparation](scripts/prepare-sileo.sh) uses iDroid's `fwprep sileo`, Java bootstrap and the same v0.12.0 APK as the iDroid app. It downloads Procursus and Sileo directly from their projects and verifies the inputs before installation. The [entrypoint](https://github.com/assnssters/iDroid/blob/7d616fcc266e2d9521ac2bb167d9cb19045a0952/docker/entrypoint.sh) copies the prepared files after firmware extraction and refreshes launch jobs before iOS starts.
 
 ## Remote display and input
 
-The workflow mounts the [pinned viewer](https://github.com/assnssters/iDroid/blob/50773a473232d2ea095f3b82d96a858b18a6b03f/docker/web-panel.py) and its WebSocket dependencies read-only after verifying SHA-256 digests. It uses the upstream `ikernel` and `fwprep` binaries.
+The workflow mounts the [pinned viewer](https://github.com/assnssters/iDroid/blob/7d616fcc266e2d9521ac2bb167d9cb19045a0952/docker/web-panel.py) and its WebSocket dependencies read-only after verifying SHA-256 digests. iOS also mounts a [matching rebuilt kernel](vendor/README.md#ios-share-lookup-kernels) for Share lookup compatibility. Other systems keep the image's original kernel; all systems keep the image's `fwprep`.
 
 - Use up to **five fingers** on iOS and iPadOS. Long presses reach the guest; the browser's image menu is suppressed.
 - **Fullscreen** hides the bottom controls. On browsers without native fullscreen, the display expands within the tab. Select **Exit fullscreen** to restore the controls.
@@ -97,4 +103,4 @@ The workflow runs manually, one session at a time. The entire job counts toward 
 
 ## Offline checks
 
-On Linux with Bash, Python 3 and PyYAML, run `python3 -B -m unittest discover -s tests`. The tests verify the workflow defaults, both archive checksums, driver selection and Docker arguments for every combination of system, vGPU, Sileo and tweak settings. They also check tunnel URL validation, delayed DNS, failed backups, domain rotation and child-process cleanup. The checks use stubs, contact no tunnel providers and download no firmware.
+On Linux with Bash, Python 3 and PyYAML, run `python3 -B -m unittest discover -s tests`. The tests verify the workflow defaults, archive checksums, the query-only kernel patch scope, driver selection and Docker arguments for every combination of system, vGPU, Sileo and tweak settings. They also check tunnel URL validation, delayed DNS, failed backups, domain rotation and child-process cleanup. The checks use stubs, contact no tunnel providers and download no firmware. Real Files Share checks run only in separate, loopback-only disposable guests; see [validation notes](docs/ipa-share-validation.md).

@@ -55,7 +55,7 @@ jobs:
     env:
       ORIGIN: http://127.0.0.1:8080
       SYSTEM: ${{ inputs.system }}
-      IDROID_REF: 50773a473232d2ea095f3b82d96a858b18a6b03f
+      IDROID_REF: 7d616fcc266e2d9521ac2bb167d9cb19045a0952
       SILEO: ${{ inputs.system == 'iOS' && inputs.sileo }}
       TWEAKS: ${{ inputs.tweaks }}
       # df9f572 has the Sileo bootstrap; newer releases replaced Sileo with Irisin.
@@ -176,6 +176,7 @@ jobs:
           fi
           if [[ "$SYSTEM" == iOS ]]; then
             guest+=(
+              -v "$RUNNER_TEMP/ios/ikernel:/usr/local/bin/ikernel:ro"
               -v "$RUNNER_TEMP/ios/Install.app:/opt/idroid/guest/Install.app:ro"
               -v "$RUNNER_TEMP/ios/guest-share.py:/opt/idroid/docker/guest-share.py:ro"
               -v "$RUNNER_TEMP/ios/ipa-preflight.py:/opt/idroid/docker/ipa-preflight.py:ro"
