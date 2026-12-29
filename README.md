@@ -6,6 +6,30 @@ Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://gith
 
 ## Start a session
 
+### Docker Compose on your own ARM64 machine
+
+[`compose.yml`](compose.yml) enables **privileged iOS + Sileo + tweak loading + vGPU**,
+the DNS bridge, IPA assistant and the existing multitouch/fullscreen/FPS viewer:
+
+```sh
+docker compose up -d --build
+docker compose logs -f
+```
+
+Open **http://127.0.0.1:8080**. Use native ARM64 Linux (kernel 5.13+), preferably
+16 GB RAM and at least 50 GB free disk. The build prepares the verified components;
+the first start downloads firmware. The named volume preserves guest data and packages.
+No tunnel or Actions run is started. Do not use `down -v` if you want to keep your data.
+
+Privileged mode grants extensive host access: run only on a trusted, dedicated machine.
+The viewer has no authentication; binding to the network with `IDROID_BIND_HOST=0.0.0.0`
+exposes guest control. vGPU can use software Vulkan and does not promise physical GPU
+acceleration. **vGPU + Sileo remains experimental and has a known display-stall result.**
+Tweak loading is enabled, but install a compatible rootless injector and trusted tweaks
+in Sileo yourself. Android-only integrations and the Linux file-picker limitation remain.
+
+### GitHub Actions
+
 1. Open [Actions → iDroid](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml) and choose **Run workflow** on `main`. Pick a **Guest system** (default: iOS), session length (default: 30 minutes) and maximum stream width (default: 540 pixels). On iOS and iPadOS, check [Enable vGPU](#vgpu) to try Metal rendering. [Sileo and tweak settings](#sileo-and-tweaks) apply only to iOS.
 2. Open the **idroid** job to follow firmware download and installation. A fresh runner downloads 5–14 GB from Apple, depending on the selected system. This can take several minutes.
 3. Open a verified viewer link from **Live logs** or the run's **Summary → Viewer links**. All three tunnels start in parallel. The timer starts as soon as one viewer URL responds, or after 60 seconds if all are still unavailable. The viewer can open while the guest is still starting. In ARM64 tests, iPadOS and macOS took about 40 seconds to send their first frame after the viewer started. The first frame may show the boot logo.
