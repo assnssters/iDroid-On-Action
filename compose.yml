@@ -8,11 +8,38 @@ services:
     build:
       context: .
       dockerfile: docker/compose.Dockerfile
+      target: prepare
     platform: linux/arm64
     network_mode: none
     restart: "no"
     volumes:
       - idroid-full-runtime:/runtime
+
+  # Match the Actions Ubuntu graphics host without changing the guest image.
+  graphics:
+    build:
+      context: .
+      dockerfile: docker/compose.Dockerfile
+      target: graphics
+    platform: linux/arm64
+    network_mode: none
+    restart: "no"
+    environment:
+      XDG_RUNTIME_DIR: /run/idroid
+      LP_NUM_THREADS: "3"
+    volumes:
+      - idroid-full-gpu:/run/idroid
+    healthcheck:
+      # Same readiness line as Actions; no guest boot or network probe.
+      test: ["CMD-SHELL", "grep -q 'gpu-host: listening on ' /run/idroid/gpu.log"]
+      interval: 1s
+      timeout: 1s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
 
   idroid:
     # The exact Sileo runtime image selected by the Actions workflow.
@@ -21,6 +48,8 @@ services:
     depends_on:
       prepare:
         condition: service_completed_successfully
+      graphics:
+        condition: service_healthy
     # Stage the workflow's replacement files, then exec its entrypoint under tini.
     entrypoint: ["/usr/bin/tini", "-g", "--", "/bin/bash", "/opt/idroid/compose-start.sh"]
     command: []
@@ -43,16 +72,26 @@ services:
       IDROID_WEB_PORT: "8080"
       IDROID_WEB_WIDTH: "${IDROID_WEB_WIDTH:-540}"
       IDROID_KEEP_FIRMWARE: "0"
+      IDROID_REFRESH: "30"
       IDROID_PACKAGE_ROOT: /opt/idroid/sileo
       PYTHONPATH: /opt/idroid/viewer-libs
-      # CPU rendering, matching Actions with vGPU disabled.
+      # Actions full-vGPU mode: backboardd stays on vGPU, not Hybrid.
       IDROID_ARGS: >-
-        --system-env CA_DISABLE_ASYNCHRONOUS=1
+        --gpu /run/idroid/device --gpu-not cameracaptured
+        --system-env RB_DISABLE_GPU=1
+        --system-env CA_DISABLE_COMPUTE_BLUR=1
+        --system-env CA_DISABLE_BACKDROP_COMPUTE=1
+        --system-env CA_DISABLE_COMPUTE_COPY_BASE_MIP=1
+        --system-env CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1
+        --system-env CA_DISABLE_PRECOMPILED_PIPELINES=1
+        --system-env CA_DISABLE_COMPRESSED_CG_IMAGES=1
+        --system-env CA_VIBRANT_CLAMP_LIMIT=1
         --sileo --tweaks
         ${IDROID_EXTRA_ARGS:-}
     volumes:
       - idroid-full-data:/data
       - idroid-full-runtime:/opt/idroid-prepared:ro
+      - idroid-full-gpu:/run/idroid:ro
       - ./docker/compose-start.sh:/opt/idroid/compose-start.sh:ro
     logging:
       driver: json-file
@@ -64,3 +103,5 @@ volumes:
   idroid-full-data:
   # Generated components only; kept separate from the user's firmware and data.
   idroid-full-runtime:
+  # Graphics socket and readiness log only; no guest data.
+  idroid-full-gpu:

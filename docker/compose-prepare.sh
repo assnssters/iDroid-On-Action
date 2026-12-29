@@ -7,7 +7,8 @@ work=$(mktemp -d)
 out=/output
 guest="$out/opt/idroid/guest"
 packages="$out/opt/idroid/sileo"
-install -d "$out/usr/local/bin" "$out/opt/idroid/docker" \
+gpu="$out/opt/idroid/gpu"
+install -d "$out/usr/local/bin" "$out/opt/idroid/docker" "$gpu" \
   "$guest" "$packages/usr/libexec" "$work/downloads" "$work/classes"
 
 cd "$repo"
@@ -15,8 +16,10 @@ RUNNER_TEMP="$work" SILEO=true bash scripts/prepare-kernel.sh
 mv "$work/ios/ikernel" "$out/usr/local/bin/ikernel"
 sha256sum --quiet -c - <<'SUMS'
 3c5b2124872b87c778aa2911151bff8a4623f4646a2878622f07e84298637992  vendor/idroid-dns-arm64e.tar.gz
+c382be4588da017c0e3c1b487b266cfc8b47beb7b8e75f8aa99b9d3ae51e2439  vendor/linux-arm64.tar.gz
 SUMS
 tar -xOzf vendor/idroid-dns-arm64e.tar.gz idroid-dns-arm64e/idroid-dns > "$guest/idroid-dns"
+tar -xzf vendor/linux-arm64.tar.gz -C "$gpu" gpu-host libreims_vgpu.so reims-vgpu-compile licenses
 # Keep corresponding sources, licenses and rebuild instructions with the image.
 install -d "$out/usr/share/doc/idroid/vendor"
 cp vendor/*.tar.gz "$out/usr/share/doc/idroid/vendor/"
@@ -26,6 +29,7 @@ src=https://raw.githubusercontent.com/assnssters/iDroid/7d616fcc266e2d9521ac2bb1
 java_src=https://raw.githubusercontent.com/tiann/iDroid/df9f5722b460d08635acc0d4458911d15738fd2f/app/src/dev/idroid/panel
 bash "$repo/scripts/download.sh" \
   assistant.apk https://github.com/tiann/iDroid/releases/download/v0.12.0/iDroid-v0.12.0.apk \
+  graphics.apk https://github.com/tiann/iDroid/releases/download/v0.13.0/iDroid-v0.13.0.apk \
   entrypoint.sh "$src/docker/entrypoint.sh" \
   fetch-firmware.py "$src/docker/fetch-firmware.py" \
   web-panel.py "$src/docker/web-panel.py" \
@@ -39,6 +43,7 @@ bash "$repo/scripts/download.sh" \
   downloads/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb https://github.com/Sileo/Sileo/releases/download/2.5.1/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb
 sha256sum --quiet -c - <<'SUMS'
 3990d036f47aebf5391faa9812a79b5ca5a536f70c7f93c8b4c9f528ff3fada8  assistant.apk
+15ce45c1636adc0d69777b6eaf7499c42d876cc20ae7d689790e86d81407ef68  graphics.apk
 b25761b54b25bb0915982da81c8c9d002bd55a7f2bb9e1cc72c0ee8cfc1d645c  entrypoint.sh
 53a9217f182d5213d7a0e7162b5ea940cc36e17c4ccbe6aaa19a819eba37590c  fetch-firmware.py
 a6c236c401a5a841d482b80350f2cd046978ea903cb0979aac2fb7174cf4373d  web-panel.py
@@ -56,6 +61,9 @@ dpkg-deb -x h11.deb viewer-libs
 dpkg-deb -x wsproto.deb viewer-libs
 cp -a viewer-libs/usr/lib/python3/dist-packages "$out/opt/idroid/viewer-libs"
 cp -a viewer-libs/usr/share/doc/. "$out/usr/share/doc/"
+unzip -q graphics.apk 'assets/gpu/reims-graphics.bundle/*'
+cp -a assets/gpu/reims-graphics.bundle "$guest/"
+find "$guest/reims-graphics.bundle" -name reims-graphics -type f -exec chmod 755 {} +
 unzip -q assistant.apk 'assets/share/Payload/Install.app/*' assets/daemons/idroid-installd assets/daemons/idroid-pkgclient
 cp -a assets/share/Payload/Install.app "$guest/"
 cp assets/daemons/idroid-installd assets/daemons/idroid-pkgclient "$packages/usr/libexec/"

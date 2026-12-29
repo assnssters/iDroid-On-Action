@@ -8,12 +8,12 @@ Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://gith
 
 ### Docker Compose on your own ARM64 machine
 
-[`compose.yml`](compose.yml) enables **privileged iOS + Sileo + tweak loading with CPU rendering**,
+[`compose.yml`](compose.yml) enables **privileged iOS + Sileo + tweak loading + full vGPU composition**,
 the DNS bridge, IPA assistant and the existing multitouch/fullscreen/FPS viewer:
 
 ```sh
 docker compose up -d --build
-docker compose logs -f idroid
+docker compose logs -f idroid graphics
 ```
 
 Open **http://127.0.0.1:8080**. Use native ARM64 Linux (kernel 5.13+), preferably
@@ -29,10 +29,15 @@ finishes, the launcher copies the same files that Actions bind-mounts, then exec
 the workflow's entrypoint under the image's `tini`. No `apt-get` step changes the
 `idroid` container's Linux runtime, and no Docker socket is needed.
 
-The guest options match **iOS + Sileo + tweaks, vGPU off** in Actions:
-`--system-env CA_DISABLE_ASYNCHRONOUS=1 --sileo --tweaks`. There is no `gpu-host`,
-graphics APK download or custom refresh override. Keep `IDROID_EXTRA_ARGS` unset
-to retain the workflow's arguments. The requested privileged access, persistent data
+The guest options match **iOS + Sileo + tweaks, vGPU on** in Actions, including
+the camera exclusion, rendering compatibility flags and 30 Hz refresh. `backboardd`
+stays on vGPU, not Hybrid; the CPU-only `CA_DISABLE_ASYNCHRONOUS=1` flag is absent.
+The separate `graphics` service runs the same verified `gpu-host` on Ubuntu 24.04
+with Mesa, `LP_NUM_THREADS=3` and `--no-pool --no-frame-hint`, outside the unchanged
+iOS image. Compose waits for its readiness log before booting the guest once and
+shares its Unix socket read-only with iOS. The guest driver comes from the same
+verified v0.13.0 APK as Actions. Keep `IDROID_EXTRA_ARGS` unset to retain the
+workflow's arguments. The requested privileged access, persistent data
 volume and local viewer are Compose-specific; GitHub runner cleanup, session timers
 and tunnels are not started. The Actions workflow itself is unchanged.
 
@@ -44,7 +49,10 @@ so identical behavior on every host is not guaranteed.
 
 Privileged mode grants extensive host access: run only on a trusted, dedicated machine.
 The viewer has no authentication; binding to the network with `IDROID_BIND_HOST=0.0.0.0`
-exposes guest control. CPU rendering can be slow and does not provide Metal acceleration.
+exposes guest control. vGPU uses software Vulkan on CPU here, as on the Actions runner;
+it does not promise physical GPU acceleration. **vGPU + Sileo is experimental:** an
+earlier Share test stalled, and the previous Compose runtime hit a `backboardd`
+Metal-context assertion. Enabling it is not a verified fix for either issue.
 Tweak loading is enabled, but install a compatible rootless injector and trusted tweaks
 in Sileo yourself. Android-only integrations and the Linux file-picker limitation remain.
 
