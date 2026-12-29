@@ -15,7 +15,7 @@ services:
     volumes:
       - idroid-full-runtime:/runtime
 
-  # Match the Actions Ubuntu graphics host without changing the guest image.
+  # Actions graphics host + Mesa AArch64 feature fix; keep the guest image unchanged.
   graphics:
     build:
       context: .

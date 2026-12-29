@@ -34,7 +34,13 @@ the camera exclusion, rendering compatibility flags and 30 Hz refresh. `backboar
 stays on vGPU, not Hybrid; the CPU-only `CA_DISABLE_ASYNCHRONOUS=1` flag is absent.
 The separate `graphics` service runs the same verified `gpu-host` on Ubuntu 24.04
 with Mesa, `LP_NUM_THREADS=3` and `--no-pool --no-frame-hint`, outside the unchanged
-iOS image. Compose waits for its readiness log before booting the guest once and
+iOS image. **One host-side compatibility difference:** Compose builds Mesa 25.0.7
+Lavapipe with the [upstream AArch64 CPU-feature query fix](docs/compose-gpu-sigill.md)
+and LLVM 18, rather than relying on Ubuntu's packaged driver version. This addresses a
+known JIT instruction-selection bug on CPUs whose exposed features differ from
+their model name, such as a Neoverse-V2 VM without SVE. The first graphics build
+takes longer; it compiles the driver without booting a guest or running tests.
+Compose waits for the graphics readiness log before booting the guest once and
 shares its Unix socket read-only with iOS. The guest driver comes from the same
 verified v0.13.0 APK as Actions. Keep `IDROID_EXTRA_ARGS` unset to retain the
 workflow's arguments. The requested privileged access, persistent data
@@ -53,6 +59,8 @@ exposes guest control. vGPU uses software Vulkan on CPU here, as on the Actions 
 it does not promise physical GPU acceleration. **vGPU + Sileo is experimental:** an
 earlier Share test stalled, and the previous Compose runtime hit a `backboardd`
 Metal-context assertion. Enabling it is not a verified fix for either issue.
+The Mesa backport targets a separate `graphics` exit-132/SIGILL report; its
+effect on that user's host has not yet been verified.
 Tweak loading is enabled, but install a compatible rootless injector and trusted tweaks
 in Sileo yourself. Android-only integrations and the Linux file-picker limitation remain.
 
