@@ -8,7 +8,7 @@ Run **iOS, iPadOS, macOS, watchOS, tvOS or HomeView** with [iDroid](https://gith
 
 ### Docker Compose on your own ARM64 machine
 
-[`compose.yml`](compose.yml) enables **privileged iOS + Sileo + tweak loading + full vGPU composition**,
+[`compose.yml`](compose.yml) enables **privileged iOS + Sileo + tweak loading with CPU rendering**,
 the DNS bridge, IPA assistant and the existing multitouch/fullscreen/FPS viewer:
 
 ```sh
@@ -21,14 +21,15 @@ Open **http://127.0.0.1:8080**. Use native ARM64 Linux (kernel 5.13+), preferabl
 the first start downloads firmware. The named volume preserves guest data and packages.
 No tunnel or Actions run is started. Do not use `down -v` if you want to keep your data.
 
-Compose uses the same full-vGPU arguments as Actions with vGPU selected: the compositor
-(`backboardd`) and app Metal rendering stay on vGPU, not Hybrid/apps-only mode. The
-existing camera exclusion and rendering compatibility workarounds remain unchanged.
+Compose disables vGPU entirely, matching Actions with vGPU off. It does not start
+`gpu-host`, download the graphics APK or install Vulkan runtime packages. It uses
+`CA_DISABLE_ASYNCHRONOUS=1` for the CPU compositor. Rebuild and recreate the container
+to apply this change to an existing installation; the named data volume is preserved.
+The Actions workflow and its optional vGPU mode are unchanged.
 
 Privileged mode grants extensive host access: run only on a trusted, dedicated machine.
 The viewer has no authentication; binding to the network with `IDROID_BIND_HOST=0.0.0.0`
-exposes guest control. vGPU can use software Vulkan and does not promise physical GPU
-acceleration. **vGPU + Sileo remains experimental and has a known display-stall result.**
+exposes guest control. CPU rendering can be slow and does not provide Metal acceleration.
 Tweak loading is enabled, but install a compatible rootless injector and trusted tweaks
 in Sileo yourself. Android-only integrations and the Linux file-picker limitation remain.
 

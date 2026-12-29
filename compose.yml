@@ -27,21 +27,11 @@ services:
       IDROID_WEB_PORT: "8080"
       IDROID_WEB_WIDTH: "${IDROID_WEB_WIDTH:-540}"
       IDROID_KEEP_FIRMWARE: "0"
-      IDROID_REFRESH: "30"
       IDROID_PACKAGE_ROOT: /opt/idroid/sileo
-      LP_NUM_THREADS: "${LP_NUM_THREADS:-3}"
-      # Full vGPU composition + apps, not Hybrid. Keep the existing camera workaround.
+      # CPU rendering, matching Actions with vGPU disabled.
       IDROID_ARGS: >-
         --sileo --tweaks
-        --gpu /run/idroid/device --gpu-not cameracaptured
-        --system-env RB_DISABLE_GPU=1
-        --system-env CA_DISABLE_COMPUTE_BLUR=1
-        --system-env CA_DISABLE_BACKDROP_COMPUTE=1
-        --system-env CA_DISABLE_COMPUTE_COPY_BASE_MIP=1
-        --system-env CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1
-        --system-env CA_DISABLE_PRECOMPILED_PIPELINES=1
-        --system-env CA_DISABLE_COMPRESSED_CG_IMAGES=1
-        --system-env CA_VIBRANT_CLAMP_LIMIT=1
+        --system-env CA_DISABLE_ASYNCHRONOUS=1
         ${IDROID_EXTRA_ARGS:-}
     volumes:
       - idroid-full-data:/data
