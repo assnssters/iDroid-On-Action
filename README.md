@@ -13,7 +13,7 @@ the DNS bridge, IPA assistant and the existing multitouch/fullscreen/FPS viewer:
 
 ```sh
 docker compose up -d --build
-docker compose logs -f
+docker compose logs -f idroid
 ```
 
 Open **http://127.0.0.1:8080**. Use native ARM64 Linux (kernel 5.13+), preferably
@@ -21,11 +21,26 @@ Open **http://127.0.0.1:8080**. Use native ARM64 Linux (kernel 5.13+), preferabl
 the first start downloads firmware. The named volume preserves guest data and packages.
 No tunnel or Actions run is started. Do not use `down -v` if you want to keep your data.
 
-Compose disables vGPU entirely, matching Actions with vGPU off. It does not start
-`gpu-host`, download the graphics APK or install Vulkan runtime packages. It uses
-`CA_DISABLE_ASYNCHRONOUS=1` for the CPU compositor. Rebuild and recreate the container
-to apply this change to an existing installation; the named data volume is preserved.
-The Actions workflow and its optional vGPU mode are unchanged.
+The `idroid` service uses **the exact pinned Sileo image from Actions**, not a custom
+Ubuntu runtime. Its kernel, DNS bridge, assistant, Sileo bootstrap, entrypoint and
+pure-Python viewer dependencies use the same sources and checksums as the workflow.
+A separate `prepare` service publishes those files without booting iOS. After it
+finishes, the launcher copies the same files that Actions bind-mounts, then executes
+the workflow's entrypoint under the image's `tini`. No `apt-get` step changes the
+`idroid` container's Linux runtime, and no Docker socket is needed.
+
+The guest options match **iOS + Sileo + tweaks, vGPU off** in Actions:
+`--system-env CA_DISABLE_ASYNCHRONOUS=1 --sileo --tweaks`. There is no `gpu-host`,
+graphics APK download or custom refresh override. Keep `IDROID_EXTRA_ARGS` unset
+to retain the workflow's arguments. The requested privileged access, persistent data
+volume and local viewer are Compose-specific; GitHub runner cleanup, session timers
+and tunnels are not started. The Actions workflow itself is unchanged.
+
+To update, run `git pull --ff-only` followed by
+`docker compose up -d --build --force-recreate`. This rebuilds preparation files and
+recreates the containers while preserving `idroid-full-data`. Existing firmware,
+packages, preferences and host resources are not reset to a fresh Actions session,
+so identical behavior on every host is not guaranteed.
 
 Privileged mode grants extensive host access: run only on a trusted, dedicated machine.
 The viewer has no authentication; binding to the network with `IDROID_BIND_HOST=0.0.0.0`

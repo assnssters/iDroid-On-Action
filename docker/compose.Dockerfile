@@ -1,17 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Keep the Sileo-compatible fwprep paired with its matching prebuilt kernel.
-FROM ghcr.io/tiann/idroid@sha256:622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe AS upstream
-
-# CPU-only ARM64 Compose runtime.
-FROM ubuntu:24.04 AS runtime
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-      ca-certificates zlib1g libstdc++6 python3 python3-pil python3-wsproto \
-      tini \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=upstream /usr/local/bin/fwprep /usr/local/bin/fwprep
-COPY --from=upstream /usr/share/doc/idroid/ /usr/share/doc/idroid/
-
-FROM runtime AS prepare
+# Preparation tools stay in this service, never in the iOS runtime container.
+# Use the Actions image's own fwprep to prepare the matching Sileo bootstrap.
+FROM ghcr.io/tiann/idroid@sha256:622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       curl unzip openjdk-17-jdk-headless \
     && rm -rf /var/lib/apt/lists/*
@@ -21,9 +11,7 @@ COPY vendor/ ./vendor/
 COPY docker/compose-prepare.sh ./docker/compose-prepare.sh
 RUN bash docker/compose-prepare.sh
 
-FROM runtime
-COPY --from=prepare /output/ /
-COPY docker/compose-start.sh /opt/idroid/compose-start.sh
-VOLUME ["/data"]
-EXPOSE 8080
-ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/bin/bash", "/opt/idroid/compose-start.sh"]
+# No firmware installation, Docker socket or guest boot. Publish into the shared
+# components volume; Compose starts the unmodified Actions image only after this exits.
+ENTRYPOINT ["/bin/cp", "-a", "/output/.", "/runtime/"]
+CMD []

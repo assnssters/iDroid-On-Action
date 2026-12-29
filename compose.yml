@@ -3,11 +3,27 @@
 name: idroid-full
 
 services:
-  idroid:
+  # Build and publish verified host-side files only; never boot a guest here.
+  prepare:
     build:
       context: .
       dockerfile: docker/compose.Dockerfile
     platform: linux/arm64
+    network_mode: none
+    restart: "no"
+    volumes:
+      - idroid-full-runtime:/runtime
+
+  idroid:
+    # The exact Sileo runtime image selected by the Actions workflow.
+    image: ghcr.io/tiann/idroid@sha256:622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe
+    platform: linux/arm64
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    # Stage the workflow's replacement files, then exec its entrypoint under tini.
+    entrypoint: ["/usr/bin/tini", "-g", "--", "/bin/bash", "/opt/idroid/compose-start.sh"]
+    command: []
     privileged: true
     security_opt:
       - seccomp=unconfined
@@ -28,13 +44,16 @@ services:
       IDROID_WEB_WIDTH: "${IDROID_WEB_WIDTH:-540}"
       IDROID_KEEP_FIRMWARE: "0"
       IDROID_PACKAGE_ROOT: /opt/idroid/sileo
+      PYTHONPATH: /opt/idroid/viewer-libs
       # CPU rendering, matching Actions with vGPU disabled.
       IDROID_ARGS: >-
-        --sileo --tweaks
         --system-env CA_DISABLE_ASYNCHRONOUS=1
+        --sileo --tweaks
         ${IDROID_EXTRA_ARGS:-}
     volumes:
       - idroid-full-data:/data
+      - idroid-full-runtime:/opt/idroid-prepared:ro
+      - ./docker/compose-start.sh:/opt/idroid/compose-start.sh:ro
     logging:
       driver: json-file
       options:
@@ -43,3 +62,5 @@ services:
 
 volumes:
   idroid-full-data:
+  # Generated components only; kept separate from the user's firmware and data.
+  idroid-full-runtime:

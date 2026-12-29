@@ -31,6 +31,8 @@ bash "$repo/scripts/download.sh" \
   web-panel.py "$src/docker/web-panel.py" \
   guest-share.py "$src/docker/guest-share.py" \
   ipa-preflight.py "$src/scripts/ipa-preflight.py" \
+  h11.deb https://deb.debian.org/debian/pool/main/p/python-h11/python3-h11_0.14.0-1.1~deb12u1_all.deb \
+  wsproto.deb https://deb.debian.org/debian/pool/main/p/python-wsproto/python3-wsproto_1.2.0-1_all.deb \
   SileoBootstrap.java "$java_src/SileoBootstrap.java" \
   RealPath.java "$java_src/RealPath.java" \
   downloads/bootstrap-iphoneos-arm64.tar.zst https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst \
@@ -42,11 +44,18 @@ b25761b54b25bb0915982da81c8c9d002bd55a7f2bb9e1cc72c0ee8cfc1d645c  entrypoint.sh
 a6c236c401a5a841d482b80350f2cd046978ea903cb0979aac2fb7174cf4373d  web-panel.py
 246407a7c5c33a4369fd4e0d1eb41816fb69e5c90999ec780652182c18f08a63  guest-share.py
 a1d7db000c59edfadff82e4732a2a3523281579b1b58ec359736a2ed058b8b36  ipa-preflight.py
+012dd72786502a88b44c66a9c6e4ad3b4fdc26ec045193f565aac60295a3ca95  h11.deb
+406fa84febe56fef24d05722c965f39ebccca47bb9df7c55206e67f59b474a3f  wsproto.deb
 c4caf6b250983045a4860e47d695c3aa0a246f0fac46344925393db7cbb88950  SileoBootstrap.java
 0bd5eb71d8cb836b06cd175526388ec4bf7861f2f44c04e4863f6641645d9f8e  RealPath.java
 SUMS
 cp entrypoint.sh fetch-firmware.py web-panel.py guest-share.py ipa-preflight.py "$out/opt/idroid/docker/"
 chmod 755 "$out/opt/idroid/docker/entrypoint.sh" "$guest/idroid-dns"
+# Match the workflow's pure-Python viewer dependencies, not distro replacements.
+dpkg-deb -x h11.deb viewer-libs
+dpkg-deb -x wsproto.deb viewer-libs
+cp -a viewer-libs/usr/lib/python3/dist-packages "$out/opt/idroid/viewer-libs"
+cp -a viewer-libs/usr/share/doc/. "$out/usr/share/doc/"
 unzip -q assistant.apk 'assets/share/Payload/Install.app/*' assets/daemons/idroid-installd assets/daemons/idroid-pkgclient
 cp -a assets/share/Payload/Install.app "$guest/"
 cp assets/daemons/idroid-installd assets/daemons/idroid-pkgclient "$packages/usr/libexec/"
