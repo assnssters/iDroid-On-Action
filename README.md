@@ -68,7 +68,7 @@ in Sileo yourself. Android-only integrations and the Linux file-picker limitatio
 
 ### GitHub Actions
 
-1. Open [Actions → iDroid](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml) and choose **Run workflow** on `main`. Pick a **Guest system** (default: iOS), session length (default: 30 minutes) and maximum stream width (default: 540 pixels). On iOS and iPadOS, check [Enable vGPU](#vgpu) to try Metal rendering. [Sileo and tweak settings](#sileo-and-tweaks) apply only to iOS.
+1. Open [Actions → iDroid](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml) and choose **Run workflow** on `main`. Pick a **Guest system** (default: iOS), session length (default: 30 minutes) and maximum stream width (default: 540 pixels). On iOS, choose the [render resolution](#ios-render-resolution). On iOS and iPadOS, check [Enable vGPU](#vgpu) to try Metal rendering. [Sileo and tweak settings](#sileo-and-tweaks) apply only to iOS.
 2. Open the **idroid** job to follow firmware download and installation. A fresh runner downloads 5–14 GB from Apple, depending on the selected system. This can take several minutes.
 3. Open a verified viewer link from **Live logs** or the run's **Summary → Viewer links**. All three tunnels start in parallel. The timer starts as soon as one viewer URL responds, or after 60 seconds if all are still unavailable. The viewer can open while the guest is still starting. In ARM64 tests, iPadOS and macOS took about 40 seconds to send their first frame after the viewer started. The first frame may show the boot logo.
 4. The job streams `[iDroid]`, `[cloudflare]`, `[localhost]`, `[pinggy]` and, where applicable, `[graphics]` logs. New or changed viewer links appear as notices in **Live logs**. Closing the GitHub tab leaves the job running. Use **Cancel workflow** to end it early.
@@ -97,6 +97,19 @@ All links control the **same guest**, not separate boots. Each provider terminat
 | **HomeView 27.3** | Apple HomeView | From the clock, swipe up from the bottom edge or tap **Home** once. The app grid can take about 15 seconds to appear. Swipe up inside it to scroll. After inactivity, the clock returns. |
 
 macOS, watchOS, tvOS and HomeView are experimental. The standalone watch starts at the watch face without iPhone pairing. Timers may wait for a phone restore.
+
+## iOS render resolution
+
+For full vGPU on Actions, try **780x1688@2** with **Enable vGPU** checked. It keeps the iPhone 14 layout while reducing the number of pixels drawn per frame by about 56%. The effect on FPS depends on the workload.
+
+| iOS render resolution | Layout in points | Pixels saved per frame |
+| --- | --- | --- |
+| `1170x2532@3` (default) | 390 × 844 | — |
+| `780x1688@2` | 390 × 844 | 56% |
+| `720x1560@2` | 360 × 780 | 62% |
+| `640x1384@2` | 320 × 692 | 70% |
+
+The two smallest layouts fit less content on screen. The setting applies to iOS at boot in both CPU and vGPU modes. Other systems ignore it. **Maximum stream width** independently limits the image sent to your browser after rendering. For example, a 1080 px limit leaves a 780 px frame at 780 px.
 
 ## vGPU
 

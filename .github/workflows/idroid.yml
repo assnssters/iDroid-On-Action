@@ -1,6 +1,7 @@
 name: iDroid
 run-name: >-
-  iDroid · ${{ inputs.system }} · ${{ inputs.minutes }} min · ${{ inputs.width }} px
+  iDroid · ${{ inputs.system }}${{ inputs.system == 'iOS' && format(' {0}', inputs.ios_resolution) || '' }}
+  · ${{ inputs.minutes }} min · ${{ inputs.width }} px stream
   · ${{ (inputs.vgpu || (inputs.system != 'iOS' && inputs.system != 'iPadOS')) && 'vGPU' || 'CPU' }}${{
   inputs.system == 'iOS' && inputs.sileo && (inputs.tweaks && ' · Sileo + tweaks' || ' · Sileo') || '' }}
 
@@ -25,6 +26,11 @@ on:
         required: true
         default: '540'
         options: ['400', '540', '720', '1080', '1280']
+      ios_resolution:
+        description: iOS render resolution (CPU and vGPU; 780x1688@2 keeps the iPhone 14 layout with fewer pixels)
+        type: choice
+        default: '1170x2532@3'
+        options: ['1170x2532@3', '780x1688@2', '720x1560@2', '640x1384@2']
       vgpu:
         description: Enable vGPU on iOS and iPadOS (experimental, runs on CPU; always on for other systems)
         type: boolean
@@ -154,6 +160,7 @@ jobs:
         timeout-minutes: 45
         env:
           STREAM_WIDTH: ${{ inputs.width }}
+          IOS_RESOLUTION: ${{ inputs.ios_resolution }}
         run: |
           guest=()
           if [[ "$SYSTEM" != watchOS ]]; then
@@ -183,6 +190,13 @@ jobs:
             args=(--system-env CA_DISABLE_ASYNCHRONOUS=1)
           fi
           if [[ "$SYSTEM" == iOS ]]; then
+            # Keep the stock boot unchanged. Smaller modes set both pixel size and scale.
+            case "$IOS_RESOLUTION" in
+              1170x2532@3) ;;
+              780x1688@2|720x1560@2|640x1384@2) args+=(--phone-display "$IOS_RESOLUTION") ;;
+              *) echo '::error::Unsupported iOS render resolution.'; exit 1 ;;
+            esac
+            echo "iOS render: $IOS_RESOLUTION · maximum stream width: $STREAM_WIDTH px"
             guest+=(
               -v "$RUNNER_TEMP/ios/ikernel:/usr/local/bin/ikernel:ro"
               -v "$RUNNER_TEMP/ios/Install.app:/opt/idroid/guest/Install.app:ro"
@@ -199,6 +213,8 @@ jobs:
             else
               guest+=(-v "$RUNNER_TEMP/ios/idroid-installd:/opt/idroid/guest/idroid-installd:ro")
             fi
+          elif [[ "$IOS_RESOLUTION" != 1170x2532@3 ]]; then
+            echo "::notice::The iOS render resolution is ignored for $SYSTEM."
           fi
           echo "iDroid guest options: ${args[*]}"
           docker run --rm -dit --name idroid \

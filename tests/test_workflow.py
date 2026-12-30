@@ -42,6 +42,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.inputs['system']['default'], 'iOS')
         self.assertEqual(self.inputs['width']['options'], ['400', '540', '720', '1080', '1280'])
         self.assertEqual(self.inputs['width']['default'], '540')
+        resolution = self.inputs['ios_resolution']
+        self.assertEqual(resolution['type'], 'choice')
+        self.assertEqual(resolution['default'], '1170x2532@3')
+        self.assertEqual(resolution['options'], ['1170x2532@3', '780x1688@2', '720x1560@2', '640x1384@2'])
+        self.assertEqual(self.job['steps'][2]['env']['IOS_RESOLUTION'], '${{ inputs.ios_resolution }}')
         for flag in ('vgpu', 'sileo', 'tweaks'):
             self.assertEqual(self.inputs[flag]['type'], 'boolean')
             self.assertIs(self.inputs[flag]['default'], False)
@@ -111,7 +116,7 @@ class Workflow(unittest.TestCase):
                                         env=env, text=True, capture_output=True, timeout=3)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
-    def launch(self, system, sileo, tweaks, width='540', *, vgpu=False):
+    def launch(self, system, sileo, tweaks, width='540', *, vgpu=False, resolution=None):
         script = '''
         docker() {
             if [[ "$1" != pull ]]; then printf '%s\\n' "$@" >> "$RUNNER_TEMP/argv"; fi
@@ -130,6 +135,7 @@ class Workflow(unittest.TestCase):
                      'SILEO': system == 'iOS' and sileo, 'TWEAKS': tweaks}
             env = {key: str(value).lower() for key, value in flags.items()}
             env.update(PATH=tmp, SYSTEM=system, STREAM_WIDTH=width, IMAGE='test-image',
+                       IOS_RESOLUTION=resolution or self.inputs['ios_resolution']['default'],
                        RUNNER_TEMP=tmp, GITHUB_ENV=tmp + '/env')
             result = subprocess.run(['/bin/bash', '-eu', '-c', script], env=env, cwd=tmp,
                                     text=True, stdout=subprocess.PIPE, timeout=5, check=True)
@@ -168,6 +174,22 @@ class Workflow(unittest.TestCase):
             else:
                 self.assertFalse(panel.exists())
             return '\n'.join(args), result.stdout
+
+    def test_ios_render_resolution_is_independent_of_stream_width_and_graphics(self):
+        for mode, vgpu in product(self.inputs['ios_resolution']['options'], (False, True)):
+            with self.subTest(mode=mode, vgpu=vgpu):
+                cmd, _ = self.launch('iOS', True, True, '400', vgpu=vgpu, resolution=mode)
+                args = next(line for line in cmd.splitlines() if line.startswith('IDROID_ARGS=')).split()
+                if mode == '1170x2532@3':
+                    self.assertNotIn('--phone-display', args)
+                else:
+                    self.assertEqual(args.count('--phone-display'), 1)
+                    self.assertEqual(args[args.index('--phone-display') + 1], mode)
+                self.assertNotIn('backboardd', args)
+        for system in SYSTEMS.keys() - {'iOS'}:
+            with self.subTest(system=system):
+                cmd, _ = self.launch(system, False, False, vgpu=True, resolution='780x1688@2')
+                self.assertNotIn('--phone-display', cmd)
 
     def test_stream_width_preserves_mac_desktop_size(self):
         for width in self.inputs['width']['options']:
