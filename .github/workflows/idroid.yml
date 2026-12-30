@@ -55,11 +55,11 @@ jobs:
     env:
       ORIGIN: http://127.0.0.1:8080
       SYSTEM: ${{ inputs.system }}
-      IDROID_REF: 7d616fcc266e2d9521ac2bb167d9cb19045a0952
+      IDROID_REF: 6fdff86df8cc21aed0cf1d1e76e1f0157b6cba8a
       SILEO: ${{ inputs.system == 'iOS' && inputs.sileo }}
       TWEAKS: ${{ inputs.tweaks }}
-      # df9f572 has the Sileo bootstrap; newer releases replaced Sileo with Irisin.
-      IMAGE: ghcr.io/tiann/idroid@sha256:${{ inputs.system == 'iOS' && inputs.sileo && '622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe' || 'b22ff6e8a256a3b0d7b87e54c507d453ce752f3d5c6495d819dcd143993c125b' }}
+      # iDroid v0.14.1, linux/arm64. Sileo uses a separate package helper.
+      IMAGE: ghcr.io/tiann/idroid@sha256:ffe7651031f31c814cc27ab924d362965ea05995c702e3c3081f917cbb5ce432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -83,7 +83,7 @@ jobs:
             HomeView) device=HomeAccessory17,1; dns=idroid-dns;     space=29000000000; bundle=gpu-watch ;;
             *) echo '::error::Unsupported guest system.'; exit 1 ;;
           esac
-          echo "Guest: $SYSTEM ($device)"
+          echo "iDroid v0.14.1 · Guest: $SYSTEM ($device)"
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           echo "GPU_BUNDLE=$bundle" >> "$GITHUB_ENV"
           if [[ "$SYSTEM" != iOS && ( "$REQUESTED_SILEO" == true || "$TWEAKS" == true ) ]]; then
@@ -121,21 +121,29 @@ jobs:
           fi
           src="https://raw.githubusercontent.com/assnssters/iDroid/$IDROID_REF/docker"
           cd "$RUNNER_TEMP"
+          # A missing Cloudflare binary must leave the other two tunnels available.
+          (
+            if ! bash "$GITHUB_WORKSPACE/scripts/download.sh" cloudflared.part \
+                 https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 ||
+               ! echo '4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared.part' | sha256sum --quiet -c - ||
+               ! install -m 755 cloudflared.part cloudflared; then
+              echo '::warning::Cloudflare unavailable. Continuing with the backup tunnels.'
+            fi
+          ) &
+          pids+=("$!")
           bash "$GITHUB_WORKSPACE/scripts/download.sh" \
             fetch-firmware.py "$src/fetch-firmware.py" \
-            cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 \
             web-panel.py "$src/web-panel.py" entrypoint.sh "$src/entrypoint.sh" \
             h11.deb https://deb.debian.org/debian/pool/main/p/python-h11/python3-h11_0.14.0-1.1~deb12u1_all.deb \
             wsproto.deb https://deb.debian.org/debian/pool/main/p/python-wsproto/python3-wsproto_1.2.0-1_all.deb
           sha256sum --quiet -c - <<'SUMS'
-          4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947  cloudflared
           a6c236c401a5a841d482b80350f2cd046978ea903cb0979aac2fb7174cf4373d  web-panel.py
-          b25761b54b25bb0915982da81c8c9d002bd55a7f2bb9e1cc72c0ee8cfc1d645c  entrypoint.sh
+          70032aedd0ddc64a5bd65abfbf7907100aa8ba9fecb96743d146f6214879fcfc  entrypoint.sh
           53a9217f182d5213d7a0e7162b5ea940cc36e17c4ccbe6aaa19a819eba37590c  fetch-firmware.py
           012dd72786502a88b44c66a9c6e4ad3b4fdc26ec045193f565aac60295a3ca95  h11.deb
           406fa84febe56fef24d05722c965f39ebccca47bb9df7c55206e67f59b474a3f  wsproto.deb
           SUMS
-          chmod +x cloudflared entrypoint.sh
+          chmod +x entrypoint.sh
           # Both Debian Bookworm packages are pure Python. Mount them alongside the viewer.
           dpkg-deb -x h11.deb viewer-libs
           dpkg-deb -x wsproto.deb viewer-libs
@@ -182,7 +190,7 @@ jobs:
               -v "$RUNNER_TEMP/ios/ipa-preflight.py:/opt/idroid/docker/ipa-preflight.py:ro"
             )
             if [[ "$SILEO" == true ]]; then
-              args+=(--sileo)
+              args+=(--packages)
               if [[ "$TWEAKS" == true ]]; then args+=(--tweaks); fi
               guest+=(
                 -e IDROID_PACKAGE_ROOT=/opt/idroid/sileo
@@ -227,7 +235,7 @@ jobs:
           pid=$!
           echo "TUNNELS_PID=$pid" >> "$GITHUB_ENV"
           # Any verified link is enough; slow or failed backups never block it.
-          url="$(python3 scripts/tunnels.py wait --pid "$pid")"
+          url="$(python3 scripts/tunnels.py wait --pid "$pid")" || url=''
           echo "url=$url" >> "$GITHUB_OUTPUT"
           if [[ -z "$url" ]]; then
             echo '::warning::No tunnel is ready yet. Keeping the guest running; watch Live logs for links.'
@@ -249,7 +257,7 @@ jobs:
           fi
           trap 'kill "${streams[@]}" "$tunnel_logs_pid" "${timer:-}" 2>/dev/null || true' EXIT
 
-          python3 scripts/tunnels.py summary >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/tunnels.py summary >> "$GITHUB_STEP_SUMMARY" || echo '::warning::Tunnel summary unavailable. See Live logs.'
           echo "Session length: $MINUTES minutes. Links expire when their tunnel or this job ends." >> "$GITHUB_STEP_SUMMARY"
 
           sleep "$((MINUTES * 60))" &

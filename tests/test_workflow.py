@@ -51,10 +51,10 @@ class Workflow(unittest.TestCase):
         notes = (ROOT / 'vendor/README.md').read_text()
         for name, source, binaries in [
             ('idroid-dns-arm64e', WORKFLOW, ['idroid-dns', 'idroid-dns-mac']),
-            ('linux-arm64', ROOT / 'scripts/prepare-graphics.sh',
+            ('linux-arm64', ROOT / 'scripts/stage-graphics.sh',
              ['gpu-host', 'libreims_vgpu.so', 'reims-vgpu-compile']),
-            ('idroid-share-kernels', ROOT / 'scripts/prepare-kernel.sh',
-             ['ikernel-standard', 'ikernel-sileo']),
+            ('idroid-share-kernels', ROOT / 'scripts/prepare-kernel.sh', ['ikernel']),
+            ('fwprep-sileo-arm64', ROOT / 'scripts/prepare-sileo.sh', ['fwprep-sileo']),
         ]:
             path = f'vendor/{name}.tar.gz'
             sha = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
@@ -68,6 +68,22 @@ class Workflow(unittest.TestCase):
                     with archive.extractfile(entry) as stream:
                         digest = hashlib.sha256(stream.read()).hexdigest()
                     self.assertIn(f'`{binary}` | `{digest}`', notes)
+
+    def test_compose_and_actions_use_the_same_release_and_full_vgpu_flags(self):
+        compose = yaml.safe_load((ROOT / 'compose.yml').read_text())['services']['idroid']
+        image = self.job['env']['IMAGE']
+        self.assertRegex(image, r'^ghcr.io/tiann/idroid@sha256:[0-9a-f]{64}$')
+        self.assertEqual(compose['image'], image)
+        self.assertIn(f'FROM {image} AS prepare', (ROOT / 'docker/compose.Dockerfile').read_text())
+        ref = self.job['env']['IDROID_REF']
+        self.assertRegex(ref, r'^[0-9a-f]{40}$')
+        self.assertIn(f'IDROID_REF={ref}', (ROOT / 'docker/compose-prepare.sh').read_text())
+        options = compose['environment']['IDROID_ARGS'].split()
+        self.assertEqual(options.pop(), '${IDROID_EXTRA_ARGS:-}')
+        cmd, _ = self.launch('iOS', True, True, vgpu=True)
+        self.assertIn('IDROID_ARGS=' + ' '.join(options), cmd.splitlines())
+        self.assertNotIn('backboardd', options)
+        self.assertEqual(compose['environment']['IDROID_REFRESH'], '30')
 
     def test_live_logs_ignore_failed_tunnels_but_monitor_guest_and_gpu(self):
         stubs = '''
@@ -138,7 +154,8 @@ class Workflow(unittest.TestCase):
                 self.assertNotIn('--gpu', guest_args)
             self.assertEqual('CA_DISABLE_ASYNCHRONOUS=1' in guest_args, not bundle)
             enabled = system == 'iOS' and sileo
-            self.assertEqual('--sileo' in guest_args, enabled)
+            self.assertNotIn('--sileo', guest_args)
+            self.assertEqual('--packages' in guest_args, enabled)
             self.assertEqual('--tweaks' in guest_args, enabled and tweaks)
             self.assertEqual(args[-1], 'test-image')
             for arg in ['-dit', 'linux/arm64', '127.0.0.1:8080:8080', 'IDROID_WEB_WIDTH=' + width,

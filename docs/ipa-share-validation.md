@@ -1,12 +1,17 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# Files → Share validation
+# Files → Share validation before v0.14.1
+
+These results cover the two earlier iOS builds. The v0.14.1 update uses one
+[rebuilt kernel](../vendor/README.md#ios-share-lookup-kernels) with the same
+phone lookup change for both settings. The checks below have not been repeated
+on v0.14.1.
 
 The pinned iPhone firmware can list iDroid's Share extension by UUID while
 identifier-based activation fails. `pkd` refuses its own cached LaunchServices
 map/unredaction check, falls back to a system-appex lookup and gets no record.
 Allowing only `lsd`'s query about `pkd` was insufficient.
 
-The two [bundled kernels](../vendor/README.md#ios-share-lookup-kernels) include a
+The two kernels used for these checks include a
 query-only phone compatibility exception for `lsd` inspecting `pkd` and `pkd`
 inspecting itself, alongside the existing `locationd` exception. Internal profile
 and path checks retain the applied profile. Credentials, launch jobs,
@@ -96,9 +101,9 @@ diagnostic worktrees are retained as investigation evidence, not release inputs.
   normal session startup.
 
 The standard and Sileo binary SHA-256 values are listed in
-[prebuilt components](../vendor/README.md). The tested archive SHA-256 is
+[the earlier component list](https://github.com/assnssters/iDroid-On-Action/blob/7cca09cb580834fac262b8f005c9aaf263b50a03/vendor/README.md). The tested archive SHA-256 is
 `542fc546ea19ed27bb7fd08908e1b88453e084ede06f72c3957ea4a9b4404ad2`.
-The production source pin is `7d616fcc266e2d9521ac2bb167d9cb19045a0952`.
+The production source pin at the time was `7d616fcc266e2d9521ac2bb167d9cb19045a0952`.
 Its standard kernel sources match the bundled standard sources; the viewer,
 entrypoint, firmware downloader, IPA worker and preflight bytes are unchanged
 from the `50773a47` pin used in the isolated UI tests.

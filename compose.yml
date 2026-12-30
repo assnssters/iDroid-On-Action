@@ -42,8 +42,8 @@ services:
         max-file: "3"
 
   idroid:
-    # The exact Sileo runtime image selected by the Actions workflow.
-    image: ghcr.io/tiann/idroid@sha256:622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe
+    # The v0.14.1 ARM64 runtime used for all Actions sessions.
+    image: ghcr.io/tiann/idroid@sha256:ffe7651031f31c814cc27ab924d362965ea05995c702e3c3081f917cbb5ce432
     platform: linux/arm64
     depends_on:
       prepare:
@@ -86,7 +86,7 @@ services:
         --system-env CA_DISABLE_PRECOMPILED_PIPELINES=1
         --system-env CA_DISABLE_COMPRESSED_CG_IMAGES=1
         --system-env CA_VIBRANT_CLAMP_LIMIT=1
-        --sileo --tweaks
+        --packages --tweaks
         ${IDROID_EXTRA_ARGS:-}
     volumes:
       - idroid-full-data:/data

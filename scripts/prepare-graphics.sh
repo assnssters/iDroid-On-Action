@@ -4,20 +4,13 @@ set -euo pipefail
 bundle=${1:?Expected a Metal driver directory from the release APK}
 base="$RUNNER_TEMP/graphics"
 install -d -m 700 "$base/socket"
-echo 'c382be4588da017c0e3c1b487b266cfc8b47beb7b8e75f8aa99b9d3ae51e2439  vendor/linux-arm64.tar.gz' | sha256sum --quiet -c -
-tar -xzf vendor/linux-arm64.tar.gz -C "$base" gpu-host libreims_vgpu.so reims-vgpu-compile
 # Some hosted runner images already include Mesa's CPU Vulkan driver.
 if ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null || ! dpkg -s libvulkan1 >/dev/null 2>&1; then
   (sudo apt-get -qq update && sudo apt-get -qq install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers) &
   mesa_pid=$!
 fi
+bash "$GITHUB_WORKSPACE/scripts/stage-graphics.sh" "$bundle"
 cd "$base"
-bash "$GITHUB_WORKSPACE/scripts/download.sh" idroid.apk https://github.com/tiann/iDroid/releases/download/v0.13.0/iDroid-v0.13.0.apk
-echo '15ce45c1636adc0d69777b6eaf7499c42d876cc20ae7d689790e86d81407ef68  idroid.apk' | sha256sum --quiet -c -
-# fwprep tv-graphics adapts the Watch bundle for tvOS and HomeView during install.
-unzip -q idroid.apk "assets/$bundle/reims-graphics.bundle/*"
-mv "assets/$bundle/reims-graphics.bundle" .
-find reims-graphics.bundle -name reims-graphics -type f -exec chmod 755 {} +
 if [[ -n "${mesa_pid:-}" ]]; then wait "$mesa_pid"; fi
 export XDG_RUNTIME_DIR="$base/socket" LP_NUM_THREADS=3
 ./gpu-host --no-pool --no-frame-hint "$base/socket/device" </dev/null > "$base/gpu.log" 2>&1 &

@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Preparation tools stay in this service, never in the iOS runtime container.
-# Use the Actions image's own fwprep to prepare the matching Sileo bootstrap.
-FROM ghcr.io/tiann/idroid@sha256:622e8578b73f3752e09918595520360efe93912f87ae9930ac8ad06f3974eabe AS prepare
+# Use the same v0.14.1 runtime and package helper as Actions.
+FROM ghcr.io/tiann/idroid@sha256:ffe7651031f31c814cc27ab924d362965ea05995c702e3c3081f917cbb5ce432 AS prepare
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-      curl unzip openjdk-17-jdk-headless \
+      curl unzip util-linux openjdk-17-jdk-headless \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY scripts/download.sh scripts/prepare-kernel.sh scripts/StageSileo.java ./scripts/
+COPY scripts/download.sh scripts/prepare-apk.sh scripts/prepare-kernel.sh scripts/prepare-ios.sh \
+     scripts/prepare-sileo.sh scripts/StageSileo.java scripts/stage-graphics.sh ./scripts/
 COPY vendor/ ./vendor/
 COPY docker/compose-prepare.sh ./docker/compose-prepare.sh
 RUN bash docker/compose-prepare.sh

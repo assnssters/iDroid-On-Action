@@ -11,6 +11,6 @@ prepared=/opt/idroid-prepared
 install -m 755 "$prepared/usr/local/bin/ikernel" /usr/local/bin/ikernel
 cp -a "$prepared/opt/idroid/." /opt/idroid/
 cp -a "$prepared/usr/share/doc/." /usr/share/doc/
-echo '[idroid] Actions Sileo runtime; full vGPU ready; starting iOS once.'
+echo '[idroid] iDroid v0.14.1 + Sileo; full vGPU ready; starting iOS once.'
 # Same entrypoint and tini process model as Actions. No extra guest or network check.
 exec /opt/idroid/docker/entrypoint.sh "$@"

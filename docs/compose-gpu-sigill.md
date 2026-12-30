@@ -38,9 +38,9 @@ applied patch and build recipe are included under `/usr/share/doc/idroid/mesa/` 
 the graphics image. The source and toolchain are downloaded/built only when building
 that image; normal startup performs no network or guest probe.
 
-The pinned iOS image, kernel, full-vGPU guest arguments, Sileo, tweaks, persistent
-data volume and Actions workflow remain unchanged. Unlike Actions, Compose uses
-this locally backported Lavapipe driver in its graphics service.
+The subsequent iDroid v0.14.1 update retains this Mesa backport in Compose's
+graphics service. Actions uses Ubuntu's packaged Mesa driver. Both use the new
+ARM64 GPU host paired with the v0.14.1 guest driver.
 
 ## Status and applying the change
 
